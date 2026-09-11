@@ -27,6 +27,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -158,13 +159,30 @@ class AuthenticationRoutingTest {
         verifyNoInteractions(adminAuthService);
     }
 
-    @Test
-    void logoutAllUsesCustomerIdentityFromAccessJwt() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "active"})
+    void logoutAllUsesCustomerIdentityFromAccessJwt(String accountStatus) throws Exception {
+        customer.setAccountStatus(accountStatus);
         perform(post("/api/v1/auth/logout-all")
                         .header("Authorization", "Bearer " + jwtService.generateCustomerAccessToken(customer)))
                 .andExpect(status().isOk());
         verify(authService).logoutAllDevices();
         verify(refreshTokens).revokeAllActiveTokensForUser(eq(customer.getId()), any(Instant.class));
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"SUSPENDED", "INACTIVE", "suspended", "UNKNOWN"})
+    void existingCustomerJwtIsRejectedWhenAccountIsNoLongerActive(String accountStatus) throws Exception {
+        String token = jwtService.generateCustomerAccessToken(customer);
+        customer.setAccountStatus(accountStatus);
+
+        perform(post("/api/v1/auth/logout-all").header("Authorization", "Bearer " + token))
+                .andExpect(status().isUnauthorized());
+
+        verify(users).findById(customer.getId());
+        verify(authService, never()).logoutAllDevices();
+        verify(refreshTokens, never()).revokeAllActiveTokensForUser(any(), any());
     }
 
     @Test

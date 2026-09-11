@@ -74,7 +74,9 @@ public class JwtAuthenticationFilter extends org.springframework.web.filter.Once
     private void authenticateCustomer(UUID userId) {
         UserAccount user = userAccountRepository.findById(userId).orElse(null);
 
-        if (user == null || SecurityContextHolder.getContext().getAuthentication() != null) {
+        if (user == null
+                || !"ACTIVE".equalsIgnoreCase(user.getAccountStatus())
+                || SecurityContextHolder.getContext().getAuthentication() != null) {
             return;
         }
 

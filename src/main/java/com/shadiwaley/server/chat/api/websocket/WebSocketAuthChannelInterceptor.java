@@ -63,6 +63,10 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
         var user = userAccountRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User account not found"));
 
+        if (!"ACTIVE".equalsIgnoreCase(user.getAccountStatus())) {
+            throw new IllegalArgumentException("User account is not active");
+        }
+
         var authentication = new UsernamePasswordAuthenticationToken(
                 user.getId(),
                 null,
