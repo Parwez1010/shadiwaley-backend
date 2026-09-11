@@ -51,6 +51,7 @@ public class RazorpayPaymentService {
     private final FamilySubscriptionRepository subscriptionRepository;
     private final PaymentTransactionRepository paymentRepository;
     private final RevenuePermissionService revenuePermissionService;
+    private final RazorpayVerificationFailureService verificationFailureService;
 
     @Transactional
     public RazorpayOrderResponse createOrder(CreateRazorpayOrderRequest request) throws Exception {
@@ -332,15 +333,7 @@ public class RazorpayPaymentService {
         );
 
         if (!validSignature) {
-            payment.setPaymentStatus(RevenuePaymentStatus.FAILED);
-            payment.setPaymentNote("Razorpay signature verification failed");
-
-            FamilySubscription subscription = payment.getSubscription();
-            subscription.setPaymentStatus(RevenuePaymentStatus.FAILED);
-            subscription.setSubscriptionStatus(SubscriptionStatus.PAYMENT_FAILED);
-
-            subscriptionRepository.save(subscription);
-            paymentRepository.save(payment);
+            verificationFailureService.recordFailure(payment.getId());
 
             throw new IllegalArgumentException("Invalid Razorpay payment signature");
         }
