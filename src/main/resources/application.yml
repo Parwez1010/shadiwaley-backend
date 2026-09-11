@@ -8,7 +8,7 @@ spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/shadiwaley_db
     username: postgres
-    password: ParwezSql@123
+    password: ${DB_PASSWORD}
 
   jpa:
     hibernate:
@@ -37,19 +37,19 @@ app:
   jwt:
     access-token-expiry-minutes: 60
     refresh-token-expiry-days: 30
-    secret: change-this-to-a-long-secure-secret-key-at-least-64-bytes
+    secret: ${JWT_SECRET}
 
   otp:
     expiry-minutes: 5
     resend-cooldown-seconds: 30
     max-attempts: 5
-    return-otp-in-response: true
+    return-otp-in-response: false
 
   bootstrap:
     super-admin:
-      enabled: true
-      email: superadmin@shadiwaley.com
-      password: SuperAdmin@123
+      enabled: ${BOOTSTRAP_SUPER_ADMIN_ENABLED:false}
+      email: ${BOOTSTRAP_SUPER_ADMIN_EMAIL:}
+      password: ${BOOTSTRAP_SUPER_ADMIN_PASSWORD:}
       full-name: Shadiwaley Super Admin
 
   storage:

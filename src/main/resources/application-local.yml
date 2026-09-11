@@ -1,0 +1,10 @@
+# Explicit local development only: SPRING_PROFILES_ACTIVE=local.
+spring:
+  datasource:
+    password: ${DB_PASSWORD:postgres}
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:local-development-only-signing-key-never-use-outside-local-development}
+  otp:
+    return-otp-in-response: true

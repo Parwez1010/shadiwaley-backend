@@ -39,12 +39,16 @@ public class EmployeeBootstrapRunner implements CommandLineRunner {
             throw new IllegalStateException("Bootstrap super admin email is required");
         }
 
+        // Bootstrap only creates accounts; existing credentials and account state belong to administrators.
+        if (employeeAccountRepository.findByEmailIgnoreCase(email).isPresent()) {
+            return;
+        }
+
         if (password == null || password.isBlank()) {
             throw new IllegalStateException("Bootstrap super admin password is required");
         }
 
-        EmployeeAccount employee = employeeAccountRepository.findByEmailIgnoreCase(email)
-                .orElseGet(EmployeeAccount::new);
+        EmployeeAccount employee = new EmployeeAccount();
 
         employee.setFullName(fullName);
         employee.setEmail(email.toLowerCase());
