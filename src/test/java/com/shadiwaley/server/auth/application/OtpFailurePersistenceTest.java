@@ -73,7 +73,6 @@ class OtpFailurePersistenceTest {
         OtpSession session = new OtpSession();
         session.setPhone("9876543210");
         session.setSide(UserSide.BOY);
-        session.setGuardianName("Existing guardian");
         session.setOtpCode("123456");
         session.setExpiresAt(Instant.now().plusSeconds(300));
         OtpSession saved = sessions.saveAndFlush(session);
@@ -86,7 +85,7 @@ class OtpFailurePersistenceTest {
         rejectWrongOtp(4);
         assertThat(readSession().getAttemptCount()).isEqualTo(1);
         assertThat(readSession().isVerified()).isFalse();
-        assertThat(readSession().getGuardianName()).isEqualTo("Existing guardian");
+        assertThat(readSession().getPhone()).isEqualTo("9876543210");
         verifyNoInteractions(users, jwtService, refreshTokenService);
     }
 
@@ -133,7 +132,7 @@ class OtpFailurePersistenceTest {
         assertThat(response.getUserId()).isEqualTo(user.getId());
         assertThat(readSession().isVerified()).isTrue();
         assertThat(readSession().getAttemptCount()).isEqualTo(2);
-        assertThat(readSession().getGuardianName()).isEqualTo("Existing guardian");
+        assertThat(readSession().getPhone()).isEqualTo("9876543210");
         assertThatThrownBy(() -> authService.verifyOtp(request("123456")))
                 .hasMessage("OTP is already verified");
     }
