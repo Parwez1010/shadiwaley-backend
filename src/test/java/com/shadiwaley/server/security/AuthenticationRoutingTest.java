@@ -23,7 +23,6 @@ import com.shadiwaley.server.user.domain.UserRole;
 import com.shadiwaley.server.user.domain.UserSide;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import com.shadiwaley.server.user.infrastructure.repository.UserAccountRepository;
-import jakarta.servlet.http.HttpServletResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -56,7 +55,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ContextConfiguration(classes = {
         AuthController.class, AdminAuthController.class, SecurityConfig.class,
         JwtAuthenticationFilter.class, JwtService.class, PasswordConfig.class,
-        AuthService.class, RefreshTokenService.class, GlobalExceptionHandler.class
+        AuthService.class, RefreshTokenService.class, GlobalExceptionHandler.class,
+        RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class
 })
 class AuthenticationRoutingTest {
     @Autowired MockMvc mvc;
@@ -75,24 +75,12 @@ class AuthenticationRoutingTest {
     @MockBean ParentProfileRepository parents;
     @MockBean UserPreferencesRepository preferences;
     @MockBean AutopilotPreferenceRepository autopilot;
-    @MockBean RestAuthenticationEntryPoint entryPoint;
-    @MockBean RestAccessDeniedHandler deniedHandler;
 
     private UserAccount customer;
     private EmployeeAccount employee;
 
     @BeforeEach
     void setUp() throws Exception {
-        // Isolate routing from the existing private ObjectMapper error-serialization bug.
-        doAnswer(call -> {
-            call.getArgument(1, HttpServletResponse.class).setStatus(401);
-            return null;
-        }).when(entryPoint).commence(any(), any(), any());
-        doAnswer(call -> {
-            call.getArgument(1, HttpServletResponse.class).setStatus(403);
-            return null;
-        }).when(deniedHandler).handle(any(), any(), any());
-
         customer = new UserAccount();
         customer.setId(UUID.randomUUID());
         customer.setPhone("9876543210");
