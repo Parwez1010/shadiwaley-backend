@@ -101,6 +101,14 @@ class SecureDefaultsTest {
             assertThat(environment.getProperty("app.bootstrap.super-admin.enabled", Boolean.class)).isFalse();
             assertThat(environment.getProperty("app.bootstrap.super-admin.password")).isEmpty();
             assertThat(context.getBean("databasePassword")).isEqualTo("postgres");
+            EmployeeAccount employee = new EmployeeAccount();
+            employee.setId(UUID.randomUUID());
+            employee.setEmail("local@example.com");
+            employee.setRole(EmployeeRole.ADMIN);
+            JwtService jwt = context.getBean(JwtService.class);
+            String token = jwt.generateEmployeeAccessToken(employee);
+            assertThat(jwt.isTokenValid(token)).isTrue();
+            assertThat(jwt.extractUserId(token)).isEqualTo(employee.getId());
         });
     }
 

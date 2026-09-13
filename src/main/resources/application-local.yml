@@ -5,6 +5,7 @@ spring:
 
 app:
   jwt:
-    secret: ${JWT_SECRET:local-development-only-signing-key-never-use-outside-local-development}
+    # Generate a fresh local key on startup unless an external key is supplied.
+    secret: ${JWT_SECRET:${random.uuid}${random.uuid}}
   otp:
     return-otp-in-response: true
