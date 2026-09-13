@@ -10,6 +10,8 @@ import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
 import org.springframework.messaging.simp.stomp.*;
 import org.springframework.messaging.support.ChannelInterceptor;
+import org.springframework.messaging.support.MessageHeaderAccessor;
+import org.springframework.messaging.support.MessageBuilder;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.stereotype.Component;
@@ -27,7 +29,10 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
     @Override
     public Message<?> preSend(Message<?> message, MessageChannel channel) {
-        StompHeaderAccessor accessor = StompHeaderAccessor.wrap(message);
+        StompHeaderAccessor accessor = MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
+        if (accessor == null || !accessor.isMutable()) {
+            accessor = StompHeaderAccessor.wrap(message);
+        }
 
         if (!StompCommand.CONNECT.equals(accessor.getCommand())) {
             return message;
@@ -48,15 +53,14 @@ public class WebSocketAuthChannelInterceptor implements ChannelInterceptor {
 
         if (actorType == ActorType.CUSTOMER) {
             authenticateCustomer(accessor, actorId);
-            return message;
-        }
-
-        if (actorType == ActorType.EMPLOYEE) {
+        } else if (actorType == ActorType.EMPLOYEE) {
             authenticateEmployee(accessor, actorId);
-            return message;
+        } else {
+            throw new IllegalArgumentException("Unsupported websocket actor type");
         }
 
-        throw new IllegalArgumentException("Unsupported websocket actor type");
+        return accessor == MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class)
+                ? message : MessageBuilder.createMessage(message.getPayload(), accessor.getMessageHeaders());
     }
 
     private void authenticateCustomer(StompHeaderAccessor accessor, UUID userId) {

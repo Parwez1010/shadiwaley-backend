@@ -5,6 +5,8 @@ import com.shadiwaley.server.employee.domain.EmployeeStatus;
 import com.shadiwaley.server.employee.infrastructure.entity.EmployeeAccount;
 import com.shadiwaley.server.employee.infrastructure.repository.EmployeeAccountRepository;
 import com.shadiwaley.server.security.JwtService;
+import com.shadiwaley.server.security.ActorType;
+import org.springframework.security.core.Authentication;
 import com.shadiwaley.server.user.domain.UserRole;
 import com.shadiwaley.server.user.domain.UserSide;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
@@ -75,9 +77,29 @@ class WebSocketCustomerStatusTest {
         when(users.findById(customer.getId())).thenReturn(Optional.of(customer));
         Message<?> connect = connect(jwt.generateCustomerAccessToken(customer));
 
-        assertThat(interceptor.preSend(connect, channel)).isSameAs(connect);
+        assertThat(StompHeaderAccessor.wrap(interceptor.preSend(connect, channel)).getUser()).isNotNull();
         verify(users).findById(customer.getId());
         verifyNoInteractions(employees);
+    }
+
+    @Test
+    void connectRetainsAuthenticatedPrincipalOnSpringSessionHeaders() {
+        when(users.findById(customer.getId())).thenReturn(Optional.of(customer));
+        StompHeaderAccessor accessor = StompHeaderAccessor.create(StompCommand.CONNECT);
+        accessor.setNativeHeader("Authorization", "Bearer " + jwt.generateCustomerAccessToken(customer));
+        accessor.setLeaveMutable(true);
+        var sessionPrincipal = new java.util.concurrent.atomic.AtomicReference<java.security.Principal>();
+        accessor.setUserChangeCallback(sessionPrincipal::set);
+        Message<?> message = MessageBuilder.createMessage(new byte[0], accessor.getMessageHeaders());
+
+        interceptor.preSend(message, channel);
+
+        assertThat(sessionPrincipal.get()).isSameAs(accessor.getUser());
+        assertThat(accessor.getUser()).isInstanceOf(Authentication.class);
+        Authentication authentication = (Authentication) accessor.getUser();
+        assertThat(authentication.getPrincipal()).isEqualTo(customer.getId());
+        assertThat(authentication.getDetails()).isEqualTo(ActorType.CUSTOMER);
+        assertThat(authentication.isAuthenticated()).isTrue();
     }
 
     @Test
@@ -100,7 +122,10 @@ class WebSocketCustomerStatusTest {
         Message<?> connect = connect(jwt.generateEmployeeAccessToken(employee));
 
         if (active) {
-            assertThat(interceptor.preSend(connect, channel)).isSameAs(connect);
+            Authentication authentication = (Authentication) StompHeaderAccessor.wrap(
+                    interceptor.preSend(connect, channel)).getUser();
+            assertThat(authentication.getPrincipal()).isEqualTo(employee.getId());
+            assertThat(authentication.getDetails()).isEqualTo(ActorType.EMPLOYEE);
         } else {
             assertThatThrownBy(() -> interceptor.preSend(connect, channel))
                     .isInstanceOf(IllegalArgumentException.class).hasMessage("Employee account is not active");
