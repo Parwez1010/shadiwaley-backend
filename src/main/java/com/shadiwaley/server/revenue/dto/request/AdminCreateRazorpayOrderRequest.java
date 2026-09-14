@@ -10,6 +10,7 @@ import java.util.UUID;
 @Getter
 @Setter
 public class AdminCreateRazorpayOrderRequest {
+    private UUID planVersionId;
 
     @NotNull
     private UUID userId;

@@ -15,6 +15,10 @@ import java.util.UUID;
 @Table(name = "user_account")
 public class UserAccount {
 
+    // Lifecycle increments this under the account lock. Ordinary account saves must never overwrite it.
+    @Column(name = "entitlement_revision", nullable = false, updatable = false)
+    private long entitlementRevision;
+
     @Id
     private UUID id;
 

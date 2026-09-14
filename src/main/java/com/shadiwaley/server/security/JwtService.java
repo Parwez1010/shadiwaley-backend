@@ -5,6 +5,7 @@ import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -22,6 +23,11 @@ public class JwtService {
 
     @Value("${app.jwt.access-token-expiry-minutes}")
     private long accessTokenExpiryMinutes;
+
+    @PostConstruct
+    void validateSigningKey() {
+        getSigningKey();
+    }
 
     public String generateCustomerAccessToken(UserAccount userAccount) {
         Instant now = Instant.now();

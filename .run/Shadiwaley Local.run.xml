@@ -1,0 +1,13 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Shadiwaley Local" type="Application" factoryName="Application">
+    <envs>
+      <env name="DB_PASSWORD" value="ParwezSql@123" />
+    </envs>
+    <option name="MAIN_CLASS_NAME" value="com.shadiwaley.server.ShadiwaleyServerApplication" />
+    <module name="Shadiwaley" />
+    <option name="PROGRAM_PARAMETERS" value="--spring.profiles.active=local" />
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

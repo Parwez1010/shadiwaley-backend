@@ -48,6 +48,8 @@ public class AuthService {
     private final JwtService jwtService;
 
     private final RefreshTokenService refreshTokenService;
+    private final OtpFailureService otpFailureService;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService subscriptionLifecycle;
 
     @Value("${app.otp.expiry-minutes}")
     private long otpExpiryMinutes;
@@ -158,10 +160,9 @@ public class AuthService {
         }
 
         if (!session.getOtpCode().equals(request.getOtp())) {
-            session.setAttemptCount(session.getAttemptCount() + 1);
-            otpSessionRepository.save(session);
+            int attemptCount = otpFailureService.recordFailure(session.getId());
 
-            int remainingAttempts = maxAttempts - session.getAttemptCount();
+            int remainingAttempts = maxAttempts - attemptCount;
             throw new IllegalArgumentException("Invalid OTP. Remaining attempts: " + remainingAttempts);
         }
 
@@ -188,6 +189,7 @@ public class AuthService {
             profile.setUserAccount(userAccount);
             profile.setDisplayId(generateDisplayId(session.getSide().name()));
             UserProfile savedProfile = userProfileRepository.save(profile);
+            subscriptionLifecycle.provisionFree(savedProfile);
 
             ParentProfile parent = new ParentProfile();
             parent.setUserAccount(userAccount);

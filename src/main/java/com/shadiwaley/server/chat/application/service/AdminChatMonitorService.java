@@ -63,6 +63,7 @@ public class AdminChatMonitorService {
     private final FileStorageService fileStorageService;
     private final ChatMessageReportRepository reportRepository;
     private final FamilySubscriptionRepository familySubscriptionRepository;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService entitlements;
     private final MediaService mediaService;
     private final UserAccountRepository userAccountRepositoryl;
     private final CommunicationCenterEventPublisher communicationCenterEventPublisher;
@@ -1307,14 +1308,11 @@ public class AdminChatMonitorService {
 
 
     private FamilySubscription getCurrentSubscription(UUID userId) {
-        return familySubscriptionRepository
-                .findFirstByUserAccountIdAndCurrentSubscriptionTrue(userId)
-                .orElse(null);
+        return entitlements.current(userId);
     }
 
     private boolean isActiveSubscription(FamilySubscription subscription) {
-        return subscription != null
-                && subscription.getSubscriptionStatus() == SubscriptionStatus.ACTIVE;
+        return com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService.isEffective(subscription, Instant.now());
     }
 
     private boolean isCrmAllowed(FamilySubscription subscription) {
@@ -1322,10 +1320,7 @@ public class AdminChatMonitorService {
             return false;
         }
 
-        return switch (subscription.getPlanCode()) {
-            case "PREMIUM", "ELITE" -> true;
-            default -> false;
-        };
+        return subscription.getPlanVersion().isDedicatedCrm();
     }
 
     private FamilySubscription resolveBestSubscription(FamilyChatRoom room) {
