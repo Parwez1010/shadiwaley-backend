@@ -49,6 +49,7 @@ public class AuthService {
 
     private final RefreshTokenService refreshTokenService;
     private final OtpFailureService otpFailureService;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService subscriptionLifecycle;
 
     @Value("${app.otp.expiry-minutes}")
     private long otpExpiryMinutes;
@@ -188,6 +189,7 @@ public class AuthService {
             profile.setUserAccount(userAccount);
             profile.setDisplayId(generateDisplayId(session.getSide().name()));
             UserProfile savedProfile = userProfileRepository.save(profile);
+            subscriptionLifecycle.provisionFree(savedProfile);
 
             ParentProfile parent = new ParentProfile();
             parent.setUserAccount(userAccount);

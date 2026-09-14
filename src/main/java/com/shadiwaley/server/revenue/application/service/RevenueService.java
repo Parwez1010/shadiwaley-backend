@@ -43,6 +43,9 @@ import java.util.UUID;
 public class RevenueService {
 
     private final RevenuePlanRepository revenuePlanRepository;
+    private final PlanPricingService pricing;
+    private final SubscriptionLifecycleService lifecycle;
+    private final SubscriptionEntitlementService entitlements;
     private final FamilySubscriptionRepository familySubscriptionRepository;
     private final PaymentTransactionRepository paymentTransactionRepository;
     private final UserAccountRepository userAccountRepository;
@@ -62,7 +65,7 @@ public class RevenueService {
         return revenuePlanRepository
                 .findByActiveTrueOrderBySortOrderAsc()
                 .stream()
-                .map(this::toPlanResponse)
+                .map(plan -> toPlanResponse(plan.getCurrentVersion().toPlanView()))
                 .toList();
     }
 
@@ -95,76 +98,15 @@ public class RevenueService {
                 );
 
 
-        familySubscriptionRepository
-                .findTopByUserAccountIdAndCurrentSubscriptionTrueOrderByCreatedAtDesc(
-                        user.getId()
-                )
-                .ifPresent(existing -> {
-                    existing.setCurrentSubscription(false);
-                    familySubscriptionRepository.save(existing);
-                });
-
-        EmployeeAccount actor =
-                revenuePermissionService.getCurrentEmployeeOrNull();
-
-        FamilySubscription subscription = new FamilySubscription();
-
-        subscription.setUserAccount(user);
-        subscription.setUserProfile(profile);
-
-        subscription.setPlan(plan);
-        subscription.setPlanCode(plan.getCode());
-        subscription.setPlanName(plan.getName());
-
-        subscription.setAmount(plan.getPrice());
-        subscription.setCurrency(plan.getCurrency());
-
-        subscription.setSource(
-                request.getSource() != null
-                        ? request.getSource()
-                        : SubscriptionSource.ADMIN_MANUAL
-        );
-
-        subscription.setNote(request.getNote());
-
-        subscription.setAssignedByEmployee(actor);
-
-        subscription.setAssignedByName(
-                actor != null
-                        ? actor.getFullName()
-                        : "System"
-        );
-
-        if (isFreePlan(plan)) {
-
-            subscription.setSubscriptionStatus(
-                    SubscriptionStatus.ACTIVE
-            );
-
-            subscription.setPaymentStatus(
-                    RevenuePaymentStatus.NOT_REQUIRED
-            );
-
-            subscription.setStartAt(Instant.now());
-            subscription.setEndAt(null);
-
-        } else {
-
-            subscription.setSubscriptionStatus(
-                    SubscriptionStatus.PAYMENT_PENDING
-            );
-
-            subscription.setPaymentStatus(
-                    RevenuePaymentStatus.PENDING
-            );
-
-            subscription.setStartAt(null);
-            subscription.setEndAt(null);
+        var version = pricing.acceptedVersion(request.getPlanCode(), null);
+        FamilySubscription saved = lifecycle.create(user, profile, version,
+                request.getSource() != null ? request.getSource() : SubscriptionSource.ADMIN_MANUAL,
+                request.getNote());
+        EmployeeAccount actor = revenuePermissionService.getCurrentEmployeeOrNull();
+        if (actor != null && saved.getAssignedByEmployee() == null) {
+            saved.setAssignedByEmployee(actor);
+            saved.setAssignedByName(actor.getFullName());
         }
-
-        FamilySubscription saved =
-                familySubscriptionRepository.save(subscription);
-
         auditLogService.record(
                 AuditAction.PLAN_ASSIGNED,
                 AuditEntityType.USER_PROFILE,
@@ -197,6 +139,7 @@ public class RevenueService {
 
         revenuePermissionService.assertCanManageFamily(user.getId());
 
+        lifecycle.lockFamily(user.getId());
         FamilySubscription subscription =
                 familySubscriptionRepository.findById(
                                 request.getSubscriptionId()
@@ -244,74 +187,8 @@ public class RevenueService {
         );
 
 
-        // ---------------------------------------------------------
-        // PAID
-        // ---------------------------------------------------------
-
-        if (request.getPaymentStatus() == RevenuePaymentStatus.PAID) {
-
-            payment.setPaidAt(Instant.now());
-
-            subscription.setPaymentStatus(
-                    RevenuePaymentStatus.PAID
-            );
-
-            subscription.setSubscriptionStatus(
-                    SubscriptionStatus.ACTIVE
-            );
-
-            if (subscription.getStartAt() == null) {
-                subscription.setStartAt(Instant.now());
-            }
-
-            if (subscription.getPlan().getDurationDays() != null
-                    && subscription.getPlan().getDurationDays() > 0) {
-
-                subscription.setEndAt(
-                        subscription.getStartAt()
-                                .plusSeconds(
-                                        subscription.getPlan()
-                                                .getDurationDays()
-                                                * 86400L
-                                )
-                );
-            }
-        }
-
-
-        // ---------------------------------------------------------
-        // PENDING
-        // ---------------------------------------------------------
-
-        if (request.getPaymentStatus() == RevenuePaymentStatus.PENDING) {
-
-            subscription.setPaymentStatus(
-                    RevenuePaymentStatus.PENDING
-            );
-
-            subscription.setSubscriptionStatus(
-                    SubscriptionStatus.PAYMENT_PENDING
-            );
-        }
-
-
-        // ---------------------------------------------------------
-        // REFUNDED
-        // ---------------------------------------------------------
-
-        if (request.getPaymentStatus() == RevenuePaymentStatus.REFUNDED) {
-
-            subscription.setPaymentStatus(
-                    RevenuePaymentStatus.REFUNDED
-            );
-
-            subscription.setSubscriptionStatus(
-                    SubscriptionStatus.CANCELLED
-            );
-        }
-
+        lifecycle.recordManualOutcome(payment);
         familySubscriptionRepository.save(subscription);
-
         PaymentTransaction savedPayment =
                 paymentTransactionRepository.save(payment);
 
@@ -368,6 +245,17 @@ public class RevenueService {
             FamilySubscription subscription
     ) {
 
+        if (!subscription.getUserAccount().getId().equals(request.getUserId())
+                || !subscription.getUserProfile().getId().equals(request.getProfileId()))
+            throw new IllegalArgumentException("Payment family/profile does not match subscription");
+        if (request.getPaymentMode() == PaymentMode.RAZORPAY)
+            throw new IllegalArgumentException("Razorpay payments require gateway verification");
+        Money.exactAmount(request.getAmount());
+        if (request.getAmount().compareTo(subscription.getAmount()) != 0)
+            throw new IllegalArgumentException("Payment must equal the accepted full amount");
+        if (subscription.getPaymentStatus() == RevenuePaymentStatus.PAID
+                && request.getPaymentStatus() == RevenuePaymentStatus.PAID)
+            throw new IllegalArgumentException("Subscription is already paid");
         if (request.getAmount() == null
                 || request.getAmount().compareTo(BigDecimal.ZERO) < 0) {
 
@@ -414,19 +302,11 @@ public class RevenueService {
     // PLAN HELPERS
     // =========================================================
 
-    private boolean isFreePlan(RevenuePlan plan) {
-
-        return "FREE_ONBOARDING".equals(plan.getCode())
-                || plan.getPrice() == null
-                || plan.getPrice().compareTo(BigDecimal.ZERO) == 0;
-    }
-
-
     private RevenuePlanResponse toPlanResponse(
             RevenuePlan plan
     ) {
 
-        return RevenuePlanResponse.builder()
+        return RevenuePlanResponse.builder().planVersionId(plan.getCurrentVersion().getId())
                 .id(plan.getId())
                 .code(plan.getCode())
                 .name(plan.getName())
@@ -468,6 +348,10 @@ public class RevenueService {
     // SUBSCRIPTION RESPONSE
     // =========================================================
 
+    SubscriptionResponse getAssignedSubscription(UUID subscriptionId) {
+        return toSubscriptionResponse(familySubscriptionRepository.findById(subscriptionId)
+                .orElseThrow(() -> new EntityNotFoundException("Subscription not found")));
+    }
     private SubscriptionResponse toSubscriptionResponse(
             FamilySubscription subscription
     ) {
@@ -1029,18 +913,8 @@ public class RevenueService {
             UUID userId
     ) {
 
-        SubscriptionResponse currentSubscription =
-                familySubscriptionRepository
-
-                        .findTopByUserAccountIdAndCurrentSubscriptionTrueOrderByCreatedAtDesc(
-                                userId
-                        )
-
-                        .map(this::toSubscriptionResponse)
-
-                        .orElse(null);
-
-
+        FamilySubscription effective = entitlements.current(userId);
+        SubscriptionResponse currentSubscription = effective == null ? null : toSubscriptionResponse(effective);
         BigDecimal paidAmount =
                 paymentTransactionRepository
                         .sumAmountByUserAndStatus(

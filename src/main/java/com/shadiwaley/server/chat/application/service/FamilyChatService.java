@@ -61,7 +61,7 @@ public class FamilyChatService {
     private final UserSafetyService userSafetyService;
     private final ProposalRepository proposalRepository;
 
-    private final SubscriptionRepository subscriptionRepository;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService entitlements;
     private final AdminChatMonitorEventPublisher adminChatMonitorEventPublisher;
     private final FileStorageService fileStorageService;
 
@@ -126,51 +126,16 @@ public class FamilyChatService {
 
 
     private boolean hasPaidPlan(UUID userId) {
-
-        return subscriptionRepository
-                .findTopByUserAccountIdAndStatusOrderByCreatedAtDesc(
-                        userId,
-                        SubscriptionStatus.ACTIVE
-                )
-                .filter(subscription ->
-                        subscription.getExpiresAt() == null
-                                || subscription.getExpiresAt().isAfter(Instant.now())
-                )
-                .map(subscription -> isPaidPlan(subscription.getPlanCodeSnapshot()))
-                .orElse(false);
+        var subscription = entitlements.current(userId);
+        return subscription != null && subscription.getPaymentStatus()
+                == com.shadiwaley.server.revenue.domain.RevenuePaymentStatus.PAID;
     }
 
     private boolean hasCrmSupportPlan(UUID userId) {
-
-        return subscriptionRepository
-                .findTopByUserAccountIdAndStatusOrderByCreatedAtDesc(
-                        userId,
-                        SubscriptionStatus.ACTIVE
-                )
-                .filter(subscription ->
-                        subscription.getExpiresAt() == null
-                                || subscription.getExpiresAt().isAfter(Instant.now())
-                )
-                .map(subscription -> isPaidPlan(subscription.getPlanCodeSnapshot()))
-                .orElse(false);
+        return hasPaidPlan(userId);
     }
 
-    private boolean isPaidPlan(String planCode) {
 
-        if (planCode == null || planCode.isBlank()) {
-            return false;
-        }
-
-        return switch (planCode) {
-            case "BASIC_299",
-                 "PREMIUM_999",
-                 "ELITE_2499" -> true;
-
-            case "FREE_ONBOARDING" -> false;
-
-            default -> false;
-        };
-    }
 
 
 

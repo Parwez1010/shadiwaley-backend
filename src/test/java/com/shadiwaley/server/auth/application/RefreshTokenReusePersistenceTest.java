@@ -46,6 +46,7 @@ import static org.mockito.Mockito.*;
 @ContextConfiguration(classes = RefreshTokenReusePersistenceTest.PersistenceConfig.class)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class RefreshTokenReusePersistenceTest {
+    @MockBean com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService subscriptionLifecycle;
     @TestConfiguration
     @EnableJpaRepositories(basePackageClasses = {UserRefreshTokenRepository.class, UserAccountRepository.class},
             excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = OtpSessionRepository.class))

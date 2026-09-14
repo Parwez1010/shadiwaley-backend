@@ -10,6 +10,7 @@ import java.util.UUID;
 @Getter
 @Builder
 public class PlanResponse {
+    private UUID planVersionId;
 
     private UUID id;
 

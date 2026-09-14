@@ -23,6 +23,10 @@ import java.util.UUID;
 )
 public class RevenuePlan {
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "current_version_id")
+    private RevenuePlanVersion currentVersion;
+
     @Id
     private UUID id;
 

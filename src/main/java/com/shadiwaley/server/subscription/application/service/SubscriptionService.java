@@ -2,7 +2,6 @@ package com.shadiwaley.server.subscription.application.service;
 
 import com.shadiwaley.server.revenue.infrastructure.entity.FamilySubscription;
 import com.shadiwaley.server.revenue.infrastructure.entity.RevenuePlan;
-import com.shadiwaley.server.revenue.infrastructure.repository.FamilySubscriptionRepository;
 import com.shadiwaley.server.revenue.infrastructure.repository.RevenuePlanRepository;
 import com.shadiwaley.server.security.AuthUser;
 import com.shadiwaley.server.subscription.domain.PlanType;
@@ -36,10 +35,13 @@ public class SubscriptionService {
     private static final String FREE_PLAN_CODE = "FREE_ONBOARDING";
 
     private final UserAccountRepository userAccountRepository;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService entitlements;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService lifecycle;
+    private final com.shadiwaley.server.revenue.application.service.PlanPricingService pricing;
+    private final com.shadiwaley.server.profile.infrastructure.repository.UserProfileRepository profiles;
     private final UserFeatureUsageRepository userFeatureUsageRepository;
 
     private final RevenuePlanRepository revenuePlanRepository;
-    private final FamilySubscriptionRepository familySubscriptionRepository;
 
 
     // ============================================================
@@ -59,7 +61,7 @@ public class SubscriptionService {
         return revenuePlanRepository
                 .findByActiveTrueOrderBySortOrderAsc()
                 .stream()
-                .map(this::toPlanResponse)
+                .map(plan -> toPlanResponse(plan.getCurrentVersion().toPlanView()))
                 .toList();
     }
 
@@ -98,14 +100,7 @@ public class SubscriptionService {
             return createFreeSubscriptionResponse(userId);
         }
 
-        if (isExpired(subscription)) {
-
-            expireSubscription(subscription);
-
-            return createFreeSubscriptionResponse(userId);
-        }
-
-        RevenuePlan plan = subscription.getPlan();
+        RevenuePlan plan = subscription.getPlanVersion().toPlanView();
 
         if (plan == null) {
             throw new IllegalStateException(
@@ -122,30 +117,16 @@ public class SubscriptionService {
      *
      * This method should be used by feature-gating/business logic.
      */
-    @Transactional(readOnly = true)
+    @Transactional
     public RevenuePlan getCurrentPlan(UUID userId) {
-
-        FamilySubscription subscription = findActiveSubscription(userId);
-
+        FamilySubscription subscription = entitlements.current(userId);
         if (subscription == null) {
-            return getFreePlan();
+            createFreeSubscriptionResponse(userId);
+            subscription = entitlements.current(userId);
         }
-
-        if (isExpired(subscription)) {
-            return getFreePlan();
-        }
-
-        RevenuePlan plan = subscription.getPlan();
-
-        if (plan == null) {
-            throw new IllegalStateException(
-                    "Current subscription has no associated revenue plan"
-            );
-        }
-
-        return plan;
+        if (subscription == null) throw new IllegalStateException("No effective subscription");
+        return subscription.getPlanVersion().toPlanView();
     }
-
 
     // ============================================================
     // FEATURE ACCESS
@@ -435,7 +416,7 @@ public class SubscriptionService {
          */
         return createPaymentPendingResponse(
                 userId,
-                plan
+                plan.getCurrentVersion().toPlanView()
         );
     }
 
@@ -492,91 +473,24 @@ public class SubscriptionService {
      *
      * There should be exactly one active free plan.
      */
-    private RevenuePlan getFreePlan() {
-
-        return revenuePlanRepository
-                .findByCodeAndActiveTrue(FREE_PLAN_CODE)
-                .orElseThrow(() ->
-                        new IllegalStateException(
-                                "FREE_ONBOARDING plan is not configured"
-                        )
-                );
-    }
-
-
     // ============================================================
     // ACTIVE SUBSCRIPTION
     // ============================================================
 
     private FamilySubscription findActiveSubscription(UUID userId) {
 
-        return familySubscriptionRepository
-                .findTopByUserAccountIdAndCurrentSubscriptionTrueOrderByCreatedAtDesc(
-                        userId
-                )
-                .filter(subscription ->
-                        subscription.getSubscriptionStatus()
-                                == SubscriptionStatus.ACTIVE
-                )
-                .orElse(null);
+        return entitlements.current(userId);
     }
-
-
-    private boolean isExpired(FamilySubscription subscription) {
-
-        return subscription.getEndAt() != null
-                && !subscription.getEndAt().isAfter(Instant.now());
-    }
-
-
-    /**
-     * Marks an expired subscription as EXPIRED.
-     *
-     * The FREE plan is returned as the effective subscription.
-     */
-    private void expireSubscription(
-            FamilySubscription subscription
-    ) {
-
-        subscription.setSubscriptionStatus(
-                SubscriptionStatus.EXPIRED
-        );
-
-        subscription.setCurrentSubscription(false);
-
-        familySubscriptionRepository.save(subscription);
-    }
-
-
-    // ============================================================
-    // FREE PLAN RESPONSE
-    // ============================================================
 
     private SubscriptionResponse createFreeSubscriptionResponse(
             UUID userId
     ) {
 
-        RevenuePlan freePlan = getFreePlan();
-
-        Instant now = Instant.now();
-
-        return SubscriptionResponse.builder()
-                .subscriptionId(null)
-                .planType(resolvePlanType(freePlan.getCode()))
-                .displayName(freePlan.getName())
-                .status(SubscriptionStatus.ACTIVE)
-                .activatedAt(now)
-                .expiresAt(calculateExpiry(freePlan, now))
-                .daysRemaining(
-                        calculateDaysRemaining(
-                                calculateExpiry(freePlan, now)
-                        )
-                )
-                .featureMatrix(toFeatureMatrix(freePlan))
-                .features(parseFeatures(freePlan.getFeatures()))
-                .build();
+        var profile = profiles.findByUserAccountId(userId)
+                .orElseThrow(() -> new IllegalStateException("Complete profile onboarding before selecting a subscription"));
+        FamilySubscription subscription = lifecycle.provisionFree(profile);
+        return toSubscriptionResponse(subscription, subscription.getPlanVersion().toPlanView());
     }
-
 
     // ============================================================
     // PAYMENT PENDING RESPONSE
@@ -616,7 +530,7 @@ public class SubscriptionService {
         return SubscriptionResponse.builder()
                 .subscriptionId(subscription.getId())
                 .planType(resolvePlanType(plan.getCode()))
-                .displayName(plan.getName())
+                .displayName(subscription.getPlanName())
                 .status(subscription.getSubscriptionStatus())
                 .activatedAt(startAt)
                 .expiresAt(endAt)
@@ -637,7 +551,7 @@ public class SubscriptionService {
             RevenuePlan plan
     ) {
 
-        return PlanResponse.builder()
+        return PlanResponse.builder().planVersionId(plan.getCurrentVersion().getId())
                 .id(plan.getId())
                 .code(plan.getCode())
                 .name(plan.getName())
@@ -802,27 +716,6 @@ public class SubscriptionService {
     // ============================================================
     // EXPIRY
     // ============================================================
-
-    private Instant calculateExpiry(
-            RevenuePlan plan,
-            Instant activatedAt
-    ) {
-
-        if (plan.getDurationDays() == null) {
-            return null;
-        }
-
-        if (plan.getDurationDays() <= 0) {
-            return null;
-        }
-
-        return activatedAt.plus(
-                Duration.ofDays(
-                        plan.getDurationDays()
-                )
-        );
-    }
-
 
     private Integer calculateDaysRemaining(
             Instant expiresAt

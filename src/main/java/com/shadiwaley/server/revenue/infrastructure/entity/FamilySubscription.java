@@ -20,6 +20,13 @@ import java.util.UUID;
 @Table(name = "family_subscription")
 public class FamilySubscription {
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "plan_version_id", nullable = false, updatable = false)
+    private RevenuePlanVersion planVersion;
+
+    @Column(name = "checkout_revision", nullable = false, updatable = false)
+    private long checkoutRevision;
+
     @Id
     private UUID id;
 
@@ -89,8 +96,6 @@ public class FamilySubscription {
         Instant now = Instant.now();
         if (id == null) id = UUID.randomUUID();
         if (currency == null) currency = "INR";
-        if (amount == null) amount = BigDecimal.ZERO;
-        currentSubscription = true;
         createdAt = now;
         updatedAt = now;
     }

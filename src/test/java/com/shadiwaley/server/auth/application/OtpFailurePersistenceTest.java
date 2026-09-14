@@ -56,6 +56,7 @@ class OtpFailurePersistenceTest {
     }
 
     @Autowired AuthService authService;
+    @MockBean com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService subscriptionLifecycle;
     @Autowired OtpSessionRepository sessions;
     @MockBean UserAccountRepository users;
     @MockBean UserProfileRepository profiles;
@@ -145,6 +146,41 @@ class OtpFailurePersistenceTest {
                 .isInstanceOf(IllegalStateException.class).hasMessage("Token generation failed");
         assertThat(readSession().isVerified()).isFalse();
         assertThat(readSession().getAttemptCount()).isZero();
+    }
+
+    @Test
+    void registrationProvisionsFreeBeforeReturningTokens() {
+        UserAccount user = stubExistingCustomer();
+        UserProfile profile = new UserProfile();
+        profile.setId(UUID.randomUUID());
+        profile.setUserAccount(user);
+        when(profiles.findByUserAccountId(user.getId())).thenReturn(Optional.empty(), Optional.of(profile));
+        when(profiles.save(any(UserProfile.class))).thenReturn(profile);
+        when(jwtService.generateAccessToken(user)).thenReturn("access-token");
+        when(refreshTokenService.createRefreshToken(eq(user), anyString(), anyString())).thenReturn("refresh-token");
+
+        var response = authService.verifyOtp(request("123456"));
+
+        assertThat(response.getAccessToken()).isEqualTo("access-token");
+        assertThat(readSession().isVerified()).isTrue();
+        var order = inOrder(subscriptionLifecycle, jwtService);
+        order.verify(subscriptionLifecycle).provisionFree(profile);
+        order.verify(jwtService).generateAccessToken(user);
+    }
+
+    @Test
+    void registrationProvisioningFailureRollsBackOtpVerification() {
+        UserAccount user = stubExistingCustomer();
+        UserProfile profile = new UserProfile();
+        profile.setId(UUID.randomUUID());
+        profile.setUserAccount(user);
+        when(profiles.findByUserAccountId(user.getId())).thenReturn(Optional.empty());
+        when(profiles.save(any(UserProfile.class))).thenReturn(profile);
+        doThrow(new IllegalStateException("Free plan unavailable")).when(subscriptionLifecycle).provisionFree(profile);
+
+        assertThatThrownBy(() -> authService.verifyOtp(request("123456"))).hasMessage("Free plan unavailable");
+        assertThat(readSession().isVerified()).isFalse();
+        verifyNoInteractions(jwtService, refreshTokenService);
     }
 
     private void rejectWrongOtp(int remaining) {

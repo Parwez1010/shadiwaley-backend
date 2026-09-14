@@ -7,6 +7,7 @@ import lombok.Setter;
 @Getter
 @Setter
 public class CreateRazorpayOrderRequest {
+    private java.util.UUID planVersionId;
     @NotBlank
     private String planCode;
 }

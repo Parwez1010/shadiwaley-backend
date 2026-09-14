@@ -18,6 +18,7 @@ import java.util.UUID;
 public class RazorpayVerificationFailureService {
 
     private final EntityManager entityManager;
+    private final SubscriptionLifecycleService lifecycle;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordFailure(UUID paymentId) {
@@ -26,15 +27,21 @@ public class RazorpayVerificationFailureService {
         if (payment == null) {
             throw new EntityNotFoundException("Payment not found");
         }
-        if (payment.getPaymentStatus() == RevenuePaymentStatus.PAID) {
+        lifecycle.lockFamily(payment.getUserAccount().getId());
+        entityManager.refresh(payment, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        if (payment.getPaymentStatus() != RevenuePaymentStatus.PENDING
+                && payment.getPaymentStatus() != RevenuePaymentStatus.FAILED) {
             return;
         }
 
+        FamilySubscription subscription = payment.getSubscription();
+        if (subscription.getPaymentStatus() == RevenuePaymentStatus.PAID
+                || subscription.getPaymentStatus() == RevenuePaymentStatus.REFUNDED) return;
         payment.setPaymentStatus(RevenuePaymentStatus.FAILED);
         payment.setPaymentNote("Razorpay signature verification failed");
-        FamilySubscription subscription = payment.getSubscription();
         subscription.setPaymentStatus(RevenuePaymentStatus.FAILED);
         subscription.setSubscriptionStatus(SubscriptionStatus.PAYMENT_FAILED);
+        subscription.setCurrentSubscription(false);
         // Dirty checking commits both entities before verification throws.
     }
 }

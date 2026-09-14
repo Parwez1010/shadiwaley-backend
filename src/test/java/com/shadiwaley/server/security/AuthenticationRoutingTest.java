@@ -59,6 +59,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         RestAuthenticationEntryPoint.class, RestAccessDeniedHandler.class
 })
 class AuthenticationRoutingTest {
+    @MockBean com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService subscriptionLifecycle;
     @Autowired MockMvc mvc;
     @Autowired JwtAuthenticationFilter filter;
     @Autowired BCryptPasswordEncoder encoder;

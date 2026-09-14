@@ -60,6 +60,7 @@ public class CommunicationCenterService {
     private final SupportTicketRepository supportTicketRepository;
     private final SupportTicketReplyRepository supportTicketReplyRepository;
     private final FamilySubscriptionRepository familySubscriptionRepository;
+    private final com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService entitlements;
 
     private final ParentProfileRepository parentProfileRepository;
     private final AuditLogService auditLogService;
@@ -621,9 +622,7 @@ public class CommunicationCenterService {
             return null;
         }
 
-        return familySubscriptionRepository
-                .findFirstByUserAccountIdAndCurrentSubscriptionTrue(userId)
-                .orElse(null);
+        return entitlements.current(userId);
     }
 
     private FamilySubscription resolveBestSubscription(FamilyChatRoom room) {
@@ -657,8 +656,7 @@ public class CommunicationCenterService {
     }
 
     private boolean isActiveSubscription(FamilySubscription subscription) {
-        return subscription != null
-                && subscription.getSubscriptionStatus() == SubscriptionStatus.ACTIVE;
+        return com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService.isEffective(subscription, Instant.now());
     }
 
     private boolean isEligibleCrmPlan(FamilySubscription subscription) {
@@ -666,10 +664,7 @@ public class CommunicationCenterService {
             return false;
         }
 
-        return switch (subscription.getPlanCode()) {
-            case "PREMIUM", "ELITE" -> true;
-            default -> false;
-        };
+        return subscription.getPlanVersion().isDedicatedCrm();
     }
 
     @Transactional(readOnly = true)

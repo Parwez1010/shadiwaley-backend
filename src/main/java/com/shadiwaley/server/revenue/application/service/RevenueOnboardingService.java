@@ -76,6 +76,6 @@ public class RevenueOnboardingService {
             revenueService.recordManualPayment(paymentRequest);
         }
 
-        return revenueService.getFamilySubscription(userId).getCurrentSubscription();
+        return revenueService.getAssignedSubscription(subscription.getSubscriptionId());
     }
 }
