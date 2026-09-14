@@ -2,6 +2,8 @@ package com.shadiwaley.server.revenue.application.service;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.nio.charset.StandardCharsets;
 import java.sql.*;
 import java.util.UUID;
@@ -31,8 +33,13 @@ class SubscriptionMigrationPostgresTest {
                 """);
         execute("INSERT INTO user_account VALUES ('" + user + "'); INSERT INTO user_profile VALUES ('" + profile + "','" + user + "')");
         migrate("V34__revenue_manual_foundation.sql");
+        migrate("V54__seed_default_revenue_plans.sql");
+        migrate("V57__consolidate_revenue_plans.sql");
+        // Reproduce the observed schema: V58's IF NOT EXISTS cannot fix an
+        // already-present nullable billing_type column. All six retired rows
+        // consequently retain NULL; V58 explicitly initializes the active offers.
+        execute("ALTER TABLE revenue_plan ADD COLUMN billing_type VARCHAR(20)");
         migrate("V58__update_revenue_plans.sql");
-        migrate("V60__immutable_plan_versions.sql");
         connection.commit();
     }
 
@@ -48,6 +55,7 @@ class SubscriptionMigrationPostgresTest {
 
     @Test
     void freeBackfillAndDatabaseConstraintsAreEnforced() throws Exception {
+        migrateV60();
         migrate("V61__subscription_entitlement_invariants.sql");
         connection.commit();
         assertThat(scalar("SELECT count(*) FROM family_subscription WHERE current_subscription AND subscription_status='ACTIVE' AND payment_status='NOT_REQUIRED'"))
@@ -71,6 +79,7 @@ class SubscriptionMigrationPostgresTest {
 
     @Test
     void ambiguousPaidTermsStopMigrationAndReportIdWithoutChangingAccess() throws Exception {
+        migrateV60();
         UUID purchase = legacyPaid(false, "ACTIVE", "PENDING", true);
         connection.commit();
         assertThatThrownBy(() -> migrate("V61__subscription_entitlement_invariants.sql"))
@@ -84,6 +93,7 @@ class SubscriptionMigrationPostgresTest {
 
     @Test
     void explicitlyAttestedPendingPurchaseIsRepairedWithoutGrantingAccess() throws Exception {
+        migrateV60();
         UUID purchase = legacyPaid(true, "ACTIVE", "PENDING", true);
         connection.commit();
         migrate("V61__subscription_entitlement_invariants.sql");
@@ -96,6 +106,7 @@ class SubscriptionMigrationPostgresTest {
 
     @Test
     void duplicateCurrentRowsFailInsteadOfChoosingWinner() throws Exception {
+        migrateV60();
         UUID first = legacyPaid(true, "PAYMENT_PENDING", "PENDING", true);
         legacyPaid(true, "PAYMENT_PENDING", "PENDING", true);
         connection.commit();
@@ -107,6 +118,7 @@ class SubscriptionMigrationPostgresTest {
 
     @Test
     void verifiedAttestedPurchaseKeepsItsOriginalDatesAndSnapshots() throws Exception {
+        migrateV60();
         UUID purchase = legacyPaid(true, "ACTIVE", "PAID", true);
         execute("UPDATE family_subscription SET start_at='2026-01-01Z', end_at='2099-01-01Z' WHERE id='" + purchase + "'");
         payment(purchase, "PAID", "known_order", "known_payment");
@@ -123,6 +135,98 @@ class SubscriptionMigrationPostgresTest {
         connection.rollback();
         assertThatThrownBy(() -> payment(second, "PENDING", "different_order", "known_payment")).hasMessageContaining("uq_payment_gateway_payment");
         connection.rollback();
+    }
+
+    @Test
+    void actualSixInactiveLegacyRowsRemainUnchangedAndOnlyActivePlansAreVersioned() throws Exception {
+        assertThat(scalar("""
+                SELECT string_agg(code || ':' || price || ':' || duration_days, ',' ORDER BY code)
+                FROM revenue_plan WHERE active=false AND billing_type IS NULL
+                """)).isEqualTo("BASIC:999.00:30,BASIC_299:299.00:30,ELITE:7999.00:180,ELITE_2499:2499.00:0,PREMIUM:2999.00:90,PREMIUM_999:999.00:30");
+        String before = scalar("SELECT jsonb_agg(to_jsonb(p) ORDER BY code)::text FROM revenue_plan p WHERE active=false");
+        migrateV60();
+        assertThat(scalar("SELECT jsonb_agg(to_jsonb(p) - 'current_version_id' ORDER BY code)::text FROM revenue_plan p WHERE active=false"))
+                .isEqualTo(before);
+        assertThat(scalar("SELECT count(*) FROM revenue_plan WHERE active=false AND current_version_id IS NULL")).isEqualTo("6");
+        assertThat(scalar("SELECT count(*) FROM revenue_plan_version")).isEqualTo("3");
+        assertThat(scalar("SELECT count(*) FROM revenue_plan p JOIN revenue_plan_version v ON v.id=p.current_version_id AND v.plan_id=p.id WHERE p.active"))
+                .isEqualTo("3");
+        migrate("V61__subscription_entitlement_invariants.sql");
+        connection.commit();
+        assertThat(scalar("SELECT jsonb_agg(to_jsonb(p) - 'current_version_id' ORDER BY code)::text FROM revenue_plan p WHERE active=false"))
+                .isEqualTo(before);
+    }
+
+    @Test
+    void inactiveLegacyPurchaseKeepsItsHistoryAndV61RequiresExplicitTerms() throws Exception {
+        UUID purchase = UUID.randomUUID();
+        // A real pre-V60 purchase cannot have a plan_version_id yet.
+        execute("INSERT INTO family_subscription(id,user_account_id,user_profile_id,plan_id,plan_code,plan_name,amount,currency,subscription_status,payment_status,current_subscription,start_at) "
+                + "SELECT '" + purchase + "','" + user + "','" + profile + "',id,code,name,price,currency,'ACTIVE','PAID',true,'2026-01-01Z' FROM revenue_plan WHERE code='ELITE_2499'");
+        payment(purchase, "PAID", "legacy_order", "legacy_payment");
+        String before = scalar("SELECT to_jsonb(s)::text FROM family_subscription s WHERE id='" + purchase + "'");
+        String paymentBefore = scalar("SELECT to_jsonb(p)::text FROM payment_transaction p WHERE subscription_id='" + purchase + "'");
+        connection.commit();
+        migrateV60();
+        assertThat(scalar("SELECT plan_version_id FROM family_subscription WHERE id='" + purchase + "'")).isNull();
+        assertThatThrownBy(() -> migrate("V61__subscription_entitlement_invariants.sql"))
+                .hasMessageContaining("paid_purchase_terms_not_attested:" + purchase);
+        connection.rollback();
+        assertThat(scalar("SELECT (to_jsonb(s) - 'plan_version_id' - 'checkout_revision')::text FROM family_subscription s WHERE id='" + purchase + "'"))
+                .isEqualTo(before);
+        assertThat(scalar("SELECT to_jsonb(p)::text FROM payment_transaction p WHERE subscription_id='" + purchase + "'"))
+                .isEqualTo(paymentBefore);
+        assertThat(scalar("SELECT count(*) FROM revenue_plan_version v JOIN revenue_plan p ON p.id=v.plan_id WHERE p.active=false"))
+                .isEqualTo("0");
+    }
+
+    @Test
+    void otherNullableInactiveEntitlementFieldsAreNotInventedEither() throws Exception {
+        for (String field : new String[]{"rishta_requests_per_month", "profiles_per_week", "browse_profiles", "family_chat",
+                "autopilot_dispatch", "dedicated_crm", "meeting_coordination", "priority_profile_review"}) {
+            execute("ALTER TABLE revenue_plan ALTER COLUMN " + field + " DROP NOT NULL");
+            execute("UPDATE revenue_plan SET " + field + "=NULL WHERE active=false");
+        }
+        String before = scalar("SELECT jsonb_agg(to_jsonb(p) ORDER BY code)::text FROM revenue_plan p WHERE active=false");
+        connection.commit();
+        migrateV60();
+        assertThat(scalar("SELECT jsonb_agg(to_jsonb(p) - 'current_version_id' ORDER BY code)::text FROM revenue_plan p WHERE active=false"))
+                .isEqualTo(before);
+        migrate("V61__subscription_entitlement_invariants.sql");
+        connection.commit();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"active", "code", "name", "price", "currency", "billing_type", "rishta_requests_per_month",
+            "profiles_per_week", "browse_profiles", "family_chat", "autopilot_dispatch", "dedicated_crm",
+            "meeting_coordination", "priority_profile_review"})
+    void missingRequiredActiveFieldFailsWithPlanIdAndFieldInsteadOfDefaulting(String field) throws Exception {
+        String planId = scalar("SELECT id FROM revenue_plan WHERE code='SIX_MONTH_999'");
+        execute("ALTER TABLE revenue_plan ALTER COLUMN " + field + " DROP NOT NULL");
+        execute("UPDATE revenue_plan SET " + field + "=NULL WHERE id='" + planId + "'");
+        connection.commit();
+        assertThatThrownBy(() -> migrate("V60__immutable_plan_versions.sql"))
+                .hasMessageContaining("V60 active catalog requires explicit reconciliation")
+                .hasMessageContaining(planId).hasMessageContaining(field);
+        connection.rollback();
+        assertThat(scalar("SELECT to_regclass(current_schema() || '.revenue_plan_version')")).isNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"duration_days=0", "duration_days=-1", "billing_type='UNKNOWN'", "price=-1",
+            "price='NaN'", "currency=''", "rishta_requests_per_month=-2", "profiles_per_week=-2"})
+    void invalidActiveValuesAreReportedWithoutNormalization(String assignment) throws Exception {
+        execute("UPDATE revenue_plan SET " + assignment + " WHERE code='SIX_MONTH_999'");
+        connection.commit();
+        assertThatThrownBy(() -> migrate("V60__immutable_plan_versions.sql"))
+                .hasMessageContaining("V60 active catalog requires explicit reconciliation")
+                .hasMessageContaining("SIX_MONTH_999").hasMessageContaining(assignment.split("=")[0]);
+        connection.rollback();
+    }
+
+    private void migrateV60() throws Exception {
+        migrate("V60__immutable_plan_versions.sql");
+        connection.commit();
     }
 
     private UUID legacyPaid(boolean attested, String status, String payment, boolean current) throws SQLException {

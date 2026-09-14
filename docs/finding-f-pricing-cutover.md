@@ -44,7 +44,16 @@ Use a backup and maintenance window; do not run old application writers alongsid
 the new constraints. Do not edit V1–V59. Test this against a restored database first.
 
 1. V60 adds the append-only catalog versions and nullable purchase links. It seeds
-   current catalog versions, **not inferred historical purchases**.
+   active catalog versions only, **not inferred historical purchases**. Inactive
+   plans keep every existing catalog field unchanged and have no automatically
+   created version/current-version pointer. V57/V58 explicitly retired the six
+   V34/V54 legacy offers; V54's monthly descriptions and zero-duration ELITE offer
+   do not justify treating their purchases as V58's later ONE_TIME default.
+   V58's ADD COLUMN IF NOT EXISTS also leaves previously existing nullable columns
+   untouched. V60 therefore reports missing/invalid required active fields rather
+   than defaulting billing type, amount, duration or entitlement flags. Nullable
+   feature descriptions remain nullable; NULL duration remains no expiry. Active
+   zero/negative durations require review rather than conversion to no expiry.
 2. V61 reports ambiguous records by issue and UUID, aborting its whole transaction.
    V60 remains applied. Paid purchases without an explicitly attested historical
    version, duplicate current subscriptions/gateway IDs, mismatched payment evidence
