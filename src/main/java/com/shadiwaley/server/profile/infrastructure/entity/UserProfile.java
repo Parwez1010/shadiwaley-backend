@@ -84,7 +84,7 @@ public class UserProfile {
     @Column(name = "date_of_birth")
     private LocalDate dateOfBirth;
 
-    @Column(name = "blood_group", length = 5)
+    @Column(name = "blood_group", length = 20)
     private String bloodGroup;
 
     @Column(length = 30)

@@ -93,6 +93,8 @@ public class CustomerProfileService {
                 .parentPhone(parent.getParentPhone())
                 .district(parent.getDistrict())
                 .state(parent.getState())
+                .address(parent.getAddress())
+                .pincode(parent.getPincode())
                 .maslak(parent.getMaslak())
                 .imamReference(parent.getImamReference())
                 .masjidName(parent.getMasjidName())

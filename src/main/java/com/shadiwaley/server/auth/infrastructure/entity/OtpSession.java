@@ -23,6 +23,9 @@ public class OtpSession {
     @Column(nullable = false, length = 15)
     private String phone;
 
+    @Column(name = "guardian_name", length = 150)
+    private String guardianName;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 10)
     private UserSide side;

@@ -38,6 +38,12 @@ public class ParentProfile {
     @Column(length = 100)
     private String state;
 
+    @Column(length = 500)
+    private String address;
+
+    @Column(length = 10)
+    private String pincode;
+
     @Column(length = 50)
     private String maslak;
 

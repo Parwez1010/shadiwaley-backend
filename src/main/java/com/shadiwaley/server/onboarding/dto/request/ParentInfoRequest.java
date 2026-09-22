@@ -12,6 +12,8 @@ public class ParentInfoRequest {
     private String parentPhone;
     private String district;
     private String state;
+    private String address;
+    private String pincode;
     private String maslak;
     private String imamReference;
     private String masjidName;

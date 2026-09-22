@@ -89,6 +89,7 @@ public class AuthService {
 
         OtpSession session = new OtpSession();
         session.setPhone(request.getPhone());
+        session.setGuardianName(trimToNull(request.getGuardianName()));
         session.setSide(
                 existingUser != null
                         ? existingUser.getSide()
@@ -123,6 +124,7 @@ public class AuthService {
 
         OtpSession session = new OtpSession();
         session.setPhone(oldSession.getPhone());
+        session.setGuardianName(oldSession.getGuardianName());
         session.setSide(oldSession.getSide());
         session.setOtpCode(otp);
         session.setVerified(false);
@@ -193,6 +195,7 @@ public class AuthService {
 
             ParentProfile parent = new ParentProfile();
             parent.setUserAccount(userAccount);
+            parent.setParentName(session.getGuardianName());
             parent.setParentPhone(userAccount.getPhone());
             parentProfileRepository.save(parent);
 
@@ -256,6 +259,14 @@ public class AuthService {
     private String generateOtp() {
         int otp = 100000 + SECURE_RANDOM.nextInt(900000);
         return String.valueOf(otp);
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private String generateDisplayId(String side) {

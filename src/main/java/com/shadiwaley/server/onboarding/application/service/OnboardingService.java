@@ -129,6 +129,8 @@ public class OnboardingService {
         if (request.getParentPhone() != null) parent.setParentPhone(request.getParentPhone());
         if (request.getDistrict() != null) parent.setDistrict(request.getDistrict());
         if (request.getState() != null) parent.setState(request.getState());
+        if (request.getAddress() != null) parent.setAddress(request.getAddress());
+        if (request.getPincode() != null) parent.setPincode(request.getPincode());
         if (request.getMaslak() != null) parent.setMaslak(request.getMaslak());
         if (request.getImamReference() != null) parent.setImamReference(request.getImamReference());
         if (request.getMasjidName() != null) parent.setMasjidName(request.getMasjidName());

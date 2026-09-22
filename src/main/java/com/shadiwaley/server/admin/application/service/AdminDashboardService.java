@@ -44,8 +44,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -213,13 +215,14 @@ public class AdminDashboardService {
                 .orElseThrow(() -> new EntityNotFoundException("User account not found"));
 
         UserProfile profile = userProfileRepository.findByUserAccountId(userId)
-                .orElseThrow(() -> new EntityNotFoundException("User profile not found"));
+                .orElseGet(UserProfile::new);
 
         ParentProfile parent = parentProfileRepository.findByUserAccountId(userId)
-                .orElseThrow(() -> new EntityNotFoundException("Parent profile not found"));
+                .orElseGet(ParentProfile::new);
 
-        UserPreferences preferences = userPreferencesRepository.findByUserProfileId(profile.getId())
-                .orElse(null);
+        UserPreferences preferences = profile.getId() != null
+                ? userPreferencesRepository.findByUserProfileId(profile.getId()).orElse(null)
+                : null;
         CrmCase crmCase = crmCaseRepository
                 .findTopByUserAccountIdOrderByUpdatedAtDesc(account.getId())
                 .orElse(null);
@@ -247,6 +250,8 @@ public class AdminDashboardService {
                 .parentRelation(parent.getParentRelation() != null ? parent.getParentRelation().name() : null)
                 .district(parent.getDistrict())
                 .state(parent.getState())
+                .address(parent.getAddress())
+                .pincode(parent.getPincode())
                 .maslak(parent.getMaslak())
                 .caste(parent.getCaste())
                 .imamReference(parent.getImamReference())
@@ -284,7 +289,7 @@ public class AdminDashboardService {
                 .complexion(profile.getComplexion())
                 .bodyType(profile.getBodyType())
                 .motherTongue(profile.getMotherTongue())
-                .languagesKnown(profile.getLanguagesKnown())
+                .languagesKnown(detachSet(profile.getLanguagesKnown()))
 
                 // NEW — lifestyle
                 .diet(profile.getDiet())
@@ -300,7 +305,7 @@ public class AdminDashboardService {
                 .sistersCount(profile.getSistersCount())
 
                 // NEW — interests
-                .interests(profile.getInterests())
+                .interests(detachSet(profile.getInterests()))
 
                 .preferredMaslak(preferences != null ? preferences.getPreferredMaslak() : null)
 
@@ -325,6 +330,10 @@ public class AdminDashboardService {
                 .updatedAt(profile.getUpdatedAt())
                 .lastLoginAt(account.getLastLoginAt())
                 .build();
+    }
+
+    private <T> Set<T> detachSet(Set<T> values) {
+        return values != null ? new HashSet<>(values) : null;
     }
 
     private EmployeeAccount getCurrentEmployee() {
@@ -396,6 +405,8 @@ public class AdminDashboardService {
                         : null)
                 .district(parent != null ? parent.getDistrict() : null)
                 .state(parent != null ? parent.getState() : null)
+                .address(parent != null ? parent.getAddress() : null)
+                .pincode(parent != null ? parent.getPincode() : null)
                 .maslak(parent != null ? parent.getMaslak() : null)
                 .caste(parent != null ? parent.getCaste() : null)
                 .imamReference(parent != null ? parent.getImamReference() : null)

@@ -26,6 +26,8 @@ public class CrmFamilyListResponse {
     private String parentRelation;
     private String district;
     private String state;
+    private String address;
+    private String pincode;
     private String maslak;
     private String caste;
     private String imamReference;
