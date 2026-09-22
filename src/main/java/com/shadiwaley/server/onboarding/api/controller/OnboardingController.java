@@ -6,6 +6,7 @@ import com.shadiwaley.server.onboarding.application.service.OnboardingService;
 import com.shadiwaley.server.onboarding.dto.request.OnboardingProfileUpsertRequest;
 import com.shadiwaley.server.onboarding.dto.response.OnboardingProfileResponse;
 import lombok.RequiredArgsConstructor;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -17,7 +18,7 @@ public class OnboardingController {
 
     @PatchMapping("/profile")
     public ApiResponse<OnboardingProfileResponse> upsertProfile(
-            @RequestBody OnboardingProfileUpsertRequest request
+            @Valid @RequestBody OnboardingProfileUpsertRequest request
     ) {
         return ResponseFactory.success("Profile saved successfully", onboardingService.upsertProfile(request));
     }

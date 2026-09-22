@@ -3,12 +3,14 @@ package com.shadiwaley.server.onboarding.dto.request;
 import com.shadiwaley.server.profile.domain.*;
 import lombok.Getter;
 import lombok.Setter;
+import com.shadiwaley.server.onboarding.validation.ValidProfileAge;
 
 import java.time.LocalDate;
 import java.util.Set;
 
 @Getter
 @Setter
+@ValidProfileAge
 public class ProfileInfoRequest {
     private String candidateFirstName;
     private Short candidateAge;
