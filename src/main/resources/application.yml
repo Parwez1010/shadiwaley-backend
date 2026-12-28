@@ -68,8 +68,17 @@ app:
     key-secret: ${RAZORPAY_KEY_SECRET:}
     webhook-secret: ${RAZORPAY_WEBHOOK_SECRET:}
 
+  crm:
+    auto-assign:
+      enabled: ${CRM_AUTO_ASSIGN_ENABLED:true}
+      district-weight: ${CRM_AUTO_ASSIGN_DISTRICT_WEIGHT:50}
+      language-weight: ${CRM_AUTO_ASSIGN_LANGUAGE_WEIGHT:30}
+      require-region-or-language-match: ${CRM_AUTO_ASSIGN_REQUIRE_MATCH:false}
+      max-active-cases-per-agent: ${CRM_AUTO_ASSIGN_MAX_LOAD:200}
+
 management:
   endpoints:
     web:
       exposure:
         include: health,info
+
