@@ -1,0 +1,14 @@
+package com.shadiwaley.server.mutualinterest.domain;
+
+public enum MutualInterestState {
+    NO_INTEREST,
+    FAMILY_A_INTERESTED,
+    FAMILY_B_INTERESTED,
+    BOTH_INTERESTED_VALIDATION_REQUIRED,
+    AUTHORIZATION_PENDING,
+    ELIGIBLE_FOR_FORMAL,
+    FORMAL_LINKED,
+    INTEREST_WITHDRAWN,
+    ONE_SIDE_REJECTED,
+    BLOCKED_OR_INELIGIBLE
+}

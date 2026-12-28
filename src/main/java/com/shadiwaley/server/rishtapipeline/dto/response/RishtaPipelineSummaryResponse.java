@@ -11,6 +11,11 @@ public class RishtaPipelineSummaryResponse {
 
     private long total;
 
+    private long activePhaseCount;
+    private long pausedPhaseCount;
+    private long confirmedPhaseCount;
+    private long closedPhaseCount;
+
     private long sent;
     private long viewed;
     private long interested;
@@ -20,6 +25,13 @@ public class RishtaPipelineSummaryResponse {
     private long rejected;
     private long closed;
     private long overdue;
+
+    private long nikahScheduled;
+    private long nikahVerificationPending;
+    private long engagementFixed;
+    private long unassignedCount;
+    private long successfullyCompleted;
+    private long brokenCancelled;
 
     private BigDecimal conversionRate;
     private BigDecimal interestRate;

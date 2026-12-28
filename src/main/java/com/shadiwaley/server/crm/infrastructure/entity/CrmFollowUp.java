@@ -1,5 +1,6 @@
 package com.shadiwaley.server.crm.infrastructure.entity;
 
+import com.shadiwaley.server.common.businessid.BusinessIdGeneratorService;
 import com.shadiwaley.server.crm.domain.CrmFollowUpChannel;
 import com.shadiwaley.server.crm.domain.CrmFollowUpStatus;
 import com.shadiwaley.server.employee.infrastructure.entity.EmployeeAccount;
@@ -16,9 +17,18 @@ import java.util.UUID;
 @Entity
 @Table(name = "crm_follow_up")
 public class CrmFollowUp {
+    @Column(name = "recommendation_feedback_id")
+    private UUID recommendationFeedbackId;
 
     @Id
     private UUID id;
+
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
+    @Column(name = "business_id", length = 32, unique = true, nullable = false, updatable = false)
+    private String businessId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "crm_case_id", nullable = false)
@@ -64,6 +74,11 @@ public class CrmFollowUp {
 
         if (id == null) id = UUID.randomUUID();
         if (status == null) status = CrmFollowUpStatus.SCHEDULED;
+        if (businessId == null || businessId.isBlank()) {
+            businessId = BusinessIdGeneratorService.getInstance() != null
+                    ? BusinessIdGeneratorService.getInstance().nextFollowUpId()
+                    : BusinessIdGeneratorService.fallbackId(BusinessIdGeneratorService.EntityPrefix.FOLLOW_UP);
+        }
 
         createdAt = now;
         updatedAt = now;

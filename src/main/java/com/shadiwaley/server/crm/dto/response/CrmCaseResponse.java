@@ -17,6 +17,8 @@ import java.util.UUID;
 public class CrmCaseResponse {
 
     private UUID caseId;
+    private String businessId;
+    private String caseBusinessId;
 
     private UUID userId;
     private UUID profileId;

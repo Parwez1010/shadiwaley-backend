@@ -2,6 +2,10 @@ package com.shadiwaley.server.rishta.application.service;
 
 import com.shadiwaley.server.notification.application.service.NotificationService;
 import com.shadiwaley.server.notification.domain.NotificationType;
+import com.shadiwaley.server.proposal.application.service.ProposalLifecycleService;
+import com.shadiwaley.server.proposal.domain.LifecycleActorType;
+import com.shadiwaley.server.proposal.domain.ProposalStatus;
+import com.shadiwaley.server.proposal.infrastructure.repository.ProposalRepository;
 import com.shadiwaley.server.rishta.domain.RishtaRequestStatus;
 import com.shadiwaley.server.rishta.infrastructure.entity.RishtaRequest;
 import com.shadiwaley.server.rishta.infrastructure.repository.RishtaRequestRepository;
@@ -18,6 +22,8 @@ public class RishtaExpiryJob {
 
     private final RishtaRequestRepository rishtaRequestRepository;
     private final NotificationService notificationService;
+    private final ProposalRepository proposalRepository;
+    private final ProposalLifecycleService proposalLifecycleService;
 
     @Scheduled(cron = "0 0 * * * *")
     @Transactional
@@ -30,6 +36,27 @@ public class RishtaExpiryJob {
         for (RishtaRequest request : expired) {
             request.setStatus(RishtaRequestStatus.EXPIRED);
             rishtaRequestRepository.save(request);
+
+            proposalRepository.findByRishtaRequestId(request.getId()).ifPresent(proposal -> {
+                if (proposal.getStatus() != ProposalStatus.ACCEPTED
+                        && proposal.getStatus() != ProposalStatus.EXPIRED
+                        && proposal.getStatus() != ProposalStatus.REJECTED
+                        && proposal.getStatus() != ProposalStatus.CANCELLED
+                        && proposal.getStatus() != ProposalStatus.NOT_INTERESTED) {
+                    proposalLifecycleService.applyTransition(
+                            proposal,
+                            ProposalLifecycleService.TransitionCommand.builder()
+                                    .proposalId(proposal.getId())
+                                    .targetStatus(ProposalStatus.EXPIRED)
+                                    .note("Linked rishta request expired due to no response")
+                                    .actorType(LifecycleActorType.SYSTEM)
+                                    .actorDisplayName("System")
+                                    .pipelineContext(false)
+                                    .syncLinkedRishtaRequest(false)
+                                    .build()
+                    );
+                }
+            });
 
             notificationService.create(
                     request.getSenderUser().getId(),

@@ -2,6 +2,7 @@ package com.shadiwaley.server.autopilot.infrastructure.entity;
 
 import com.shadiwaley.server.autopilot.domain.AutopilotDispatchItemStatus;
 import com.shadiwaley.server.autopilot.domain.AutopilotResponseStatus;
+import com.shadiwaley.server.employee.infrastructure.entity.EmployeeAccount;
 import com.shadiwaley.server.profile.infrastructure.entity.UserProfile;
 import com.shadiwaley.server.proposal.infrastructure.entity.Proposal;
 import jakarta.persistence.*;
@@ -19,6 +20,10 @@ public class AutopilotDispatchItem {
 
     @Id
     private UUID id;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version = 0L;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "dispatch_batch_id", nullable = false)
@@ -71,6 +76,16 @@ public class AutopilotDispatchItem {
 
     @Column(name = "responded_at")
     private Instant respondedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "responded_by_employee_id")
+    private EmployeeAccount respondedByEmployee;
+
+    @Column(name = "responded_by_name", length = 150)
+    private String respondedByName;
+
+    @Column(name = "consent_authorization_id")
+    private UUID consentAuthorizationId;
 
     @Column(name = "provider_name", length = 100)
     private String providerName;

@@ -33,6 +33,9 @@ public class CreateEmployeeRequest {
     @NotBlank(message = "Assigned district is required")
     private String assignedDistrict;
 
+    @Size(max = 255, message = "Assigned languages cannot exceed 255 characters")
+    private String assignedLanguages;
+
     @NotNull(message = "Base salary is required")
     @Min(value = 0, message = "Base salary cannot be negative")
     private Integer baseSalary;

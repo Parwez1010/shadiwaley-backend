@@ -16,6 +16,10 @@ public class CrmFamilyListResponse {
     private UUID userId;
     private UUID profileId;
     private String displayId;
+    private String businessId;
+
+    private UUID crmCaseId;
+    private String crmCaseBusinessId;
 
     private String phone;
     private UserSide side;
@@ -78,6 +82,7 @@ public class CrmFamilyListResponse {
     private Instant updatedAt;
 
     private UUID subscriptionId;
+    private String subscriptionBusinessId;
 
     private String planCode;
     private String planName;

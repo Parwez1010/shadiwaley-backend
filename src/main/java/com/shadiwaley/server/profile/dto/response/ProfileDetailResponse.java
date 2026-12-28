@@ -1,5 +1,7 @@
 package com.shadiwaley.server.profile.dto.response;
 
+import com.shadiwaley.server.media.dto.AuthorizedPhotoResponse;
+import com.shadiwaley.server.mutualinterest.dto.CustomerMutualInterestResponse;
 import com.shadiwaley.server.profile.domain.BodyType;
 import com.shadiwaley.server.profile.domain.Diet;
 import com.shadiwaley.server.profile.domain.ExerciseFrequency;
@@ -11,6 +13,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
@@ -75,4 +78,16 @@ public class ProfileDetailResponse {
 
     // NEW — interests
     private Set<String> interests;
+
+    // Unified relationship summary for authenticated viewers
+    private boolean saved;
+    private String proposalStatus;
+    private String relationshipStatus;
+    private String relationshipStageLabel;
+    private UUID activeProposalId;
+    private UUID activeRishtaRequestId;
+
+    // Phase 2: Mutual interest & Parda-authorized photos
+    private CustomerMutualInterestResponse mutualInterest;
+    private List<AuthorizedPhotoResponse> authorizedPhotos;
 }

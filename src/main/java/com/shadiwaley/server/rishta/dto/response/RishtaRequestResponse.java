@@ -33,6 +33,10 @@ public class RishtaRequestResponse {
 
     private RishtaRequestStatus status;
 
+    private boolean paused;
+
+    private String holdNotice;
+
     private String senderNote;
 
     private boolean chatEnabled;

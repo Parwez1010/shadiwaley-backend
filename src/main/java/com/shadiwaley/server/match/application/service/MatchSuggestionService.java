@@ -3,8 +3,17 @@ package com.shadiwaley.server.match.application.service;
 import com.shadiwaley.server.audit.application.service.AuditLogService;
 import com.shadiwaley.server.audit.domain.AuditAction;
 import com.shadiwaley.server.audit.domain.AuditEntityType;
+import com.shadiwaley.server.availability.application.service.ProfileAvailabilityService;
+import org.springframework.context.annotation.Lazy;
+import com.shadiwaley.server.consent.application.service.FamilyConsentService;
 import com.shadiwaley.server.crm.infrastructure.entity.CrmCase;
 import com.shadiwaley.server.crm.infrastructure.repository.CrmCaseRepository;
+import com.shadiwaley.server.crm.recommendation.application.service.CrmRecommendationService;
+import com.shadiwaley.server.crm.recommendation.domain.RecommendationLifecycleManager;
+import com.shadiwaley.server.crm.recommendation.domain.RecommendationStatus;
+import com.shadiwaley.server.crm.recommendation.dto.RecommendationActionOption;
+import com.shadiwaley.server.crm.recommendation.infrastructure.entity.CrmMatchRecommendation;
+import com.shadiwaley.server.crm.recommendation.infrastructure.repository.CrmMatchRecommendationRepository;
 import com.shadiwaley.server.match.dto.response.CompatibilityResponse;
 import com.shadiwaley.server.match.dto.response.MatchFilterMetadataResponse;
 import com.shadiwaley.server.match.dto.response.MatchSourceProfileResponse;
@@ -16,6 +25,10 @@ import com.shadiwaley.server.media.domain.MediaReviewStatus;
 import com.shadiwaley.server.media.domain.MediaType;
 import com.shadiwaley.server.media.infrastructure.entity.MediaFile;
 import com.shadiwaley.server.media.infrastructure.repository.MediaFileRepository;
+import com.shadiwaley.server.mutualinterest.application.service.MutualInterestService;
+import com.shadiwaley.server.mutualinterest.domain.CanonicalPairKey;
+import com.shadiwaley.server.mutualinterest.domain.MutualInterestState;
+import com.shadiwaley.server.mutualinterest.infrastructure.entity.MatchInterestPair;
 import com.shadiwaley.server.parent.infrastructure.entity.ParentProfile;
 import com.shadiwaley.server.parent.infrastructure.repository.ParentProfileRepository;
 import com.shadiwaley.server.preferences.infrastructure.entity.UserPreferences;
@@ -26,19 +39,20 @@ import com.shadiwaley.server.proposal.domain.ProposalStatus;
 import com.shadiwaley.server.proposal.infrastructure.entity.Proposal;
 import com.shadiwaley.server.proposal.infrastructure.repository.ProposalRepository;
 import jakarta.persistence.EntityNotFoundException;
-import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
-@RequiredArgsConstructor
 public class MatchSuggestionService {
 
     private final UserProfileRepository userProfileRepository;
@@ -51,6 +65,82 @@ public class MatchSuggestionService {
     private final ProposalEligibilityService proposalEligibilityService;
     private final AuditLogService auditLogService;
     private final MediaFileRepository mediaFileRepository;
+    private final CrmMatchRecommendationRepository recommendationRepository;
+    private final RecommendationLifecycleManager lifecycleManager;
+    private final CrmRecommendationService crmRecommendationService;
+    private final MutualInterestService mutualInterestService;
+    private final FamilyConsentService familyConsentService;
+    private ProfileAvailabilityService profileAvailabilityService;
+
+    @Autowired(required = false)
+    public void setProfileAvailabilityService(@Lazy ProfileAvailabilityService profileAvailabilityService) {
+        this.profileAvailabilityService = profileAvailabilityService;
+    }
+
+    public MatchSuggestionService(
+            UserProfileRepository userProfileRepository,
+            ParentProfileRepository parentProfileRepository,
+            UserPreferencesRepository userPreferencesRepository,
+            CrmCaseRepository crmCaseRepository,
+            ProposalRepository proposalRepository,
+            MatchScoreEngineService matchScoreEngineService,
+            ProposalEligibilityService proposalEligibilityService,
+            AuditLogService auditLogService,
+            MediaFileRepository mediaFileRepository,
+            CrmMatchRecommendationRepository recommendationRepository,
+            RecommendationLifecycleManager lifecycleManager,
+            CrmRecommendationService crmRecommendationService
+    ) {
+        this(
+                userProfileRepository,
+                parentProfileRepository,
+                userPreferencesRepository,
+                crmCaseRepository,
+                proposalRepository,
+                matchScoreEngineService,
+                proposalEligibilityService,
+                auditLogService,
+                mediaFileRepository,
+                recommendationRepository,
+                lifecycleManager,
+                crmRecommendationService,
+                null,
+                null
+        );
+    }
+
+    @Autowired
+    public MatchSuggestionService(
+            UserProfileRepository userProfileRepository,
+            ParentProfileRepository parentProfileRepository,
+            UserPreferencesRepository userPreferencesRepository,
+            CrmCaseRepository crmCaseRepository,
+            ProposalRepository proposalRepository,
+            MatchScoreEngineService matchScoreEngineService,
+            ProposalEligibilityService proposalEligibilityService,
+            AuditLogService auditLogService,
+            MediaFileRepository mediaFileRepository,
+            CrmMatchRecommendationRepository recommendationRepository,
+            RecommendationLifecycleManager lifecycleManager,
+            CrmRecommendationService crmRecommendationService,
+            MutualInterestService mutualInterestService,
+            FamilyConsentService familyConsentService
+    ) {
+        this.userProfileRepository = userProfileRepository;
+        this.parentProfileRepository = parentProfileRepository;
+        this.userPreferencesRepository = userPreferencesRepository;
+        this.crmCaseRepository = crmCaseRepository;
+        this.proposalRepository = proposalRepository;
+        this.matchScoreEngineService = matchScoreEngineService;
+        this.proposalEligibilityService = proposalEligibilityService;
+        this.auditLogService = auditLogService;
+        this.mediaFileRepository = mediaFileRepository;
+        this.recommendationRepository = recommendationRepository;
+        this.lifecycleManager = lifecycleManager;
+        this.crmRecommendationService = crmRecommendationService;
+        this.mutualInterestService = mutualInterestService;
+        this.familyConsentService = familyConsentService;
+    }
 
     @Transactional(readOnly = true)
     public MatchSuggestionPageResponse getSuggestions(
@@ -128,31 +218,108 @@ public class MatchSuggestionService {
                 .findTopByUserAccountIdOrderByUpdatedAtDesc(source.getUserAccount().getId())
                 .orElse(null);
 
-        Pageable pageable = PageRequest.of(
-                Math.max(page, 0),
-                Math.min(Math.max(size, 1), 50)
-        );
+        int pageNumber = Math.max(page, 0);
+        int pageSize = Math.min(Math.max(size, 1), 50);
 
-        Page<UserProfile> candidatePage = userProfileRepository.findAllEligibleMatches(
+        if (profileAvailabilityService != null && !profileAvailabilityService.isProfileAvailable(source.getId())) {
+            return MatchSuggestionPageResponse.builder()
+                    .sourceProfile(toSourceProfileResponse(source, sourceParent, crmCase))
+                    .matches(List.of())
+                    .filters(defaultFilters())
+                    .page(pageNumber)
+                    .size(pageSize)
+                    .totalElements(0)
+                    .totalPages(0)
+                    .last(true)
+                    .build();
+        }
+
+        String cleanEducation = isBlank(education) ? null : education.trim();
+        String cleanProfession = isBlank(professionType) ? null : professionType.trim();
+        String cleanFamily = isBlank(familyType) ? null : familyType.trim();
+
+        List<UserProfile> allEligibleCandidates = userProfileRepository.findFilteredEligibleMatchesList(
                 source.getUserAccount().getSide(),
                 source.getId(),
-                pageable
+                verifiedOnly,
+                minAge,
+                maxAge,
+                minIncome,
+                maxIncome,
+                cleanEducation,
+                cleanProfession,
+                cleanFamily
         );
 
-        List<MatchSuggestionResponse> suggestions = candidatePage
-                .getContent()
+        if (allEligibleCandidates.isEmpty()) {
+            return MatchSuggestionPageResponse.builder()
+                    .sourceProfile(toSourceProfileResponse(source, sourceParent, crmCase))
+                    .matches(List.of())
+                    .filters(defaultFilters())
+                    .page(pageNumber)
+                    .size(pageSize)
+                    .totalElements(0)
+                    .totalPages(0)
+                    .last(true)
+                    .build();
+        }
+
+        // Batch preloading to eliminate N+1 queries
+        Set<UUID> candidateUserAccountIds = allEligibleCandidates.stream()
+                .map(c -> c.getUserAccount().getId())
+                .collect(Collectors.toSet());
+        Map<UUID, ParentProfile> parentProfileMap = parentProfileRepository
+                .findByUserAccountIdIn(candidateUserAccountIds)
                 .stream()
+                .collect(Collectors.toMap(p -> p.getUserAccount().getId(), p -> p, (a, b) -> a));
+
+        Set<UUID> candidateProfileIds = allEligibleCandidates.stream()
+                .map(UserProfile::getId)
+                .collect(Collectors.toSet());
+        Map<UUID, MediaFile> mediaFileMap = mediaFileRepository
+                .findPrimaryMediaByUserProfileIdIn(candidateProfileIds, MediaType.PROFILE_PHOTO)
+                .stream()
+                .collect(Collectors.toMap(m -> m.getUserProfile().getId(), m -> m, (a, b) -> a));
+
+        List<Proposal> proposals = proposalRepository
+                .findProposalsBetweenSourceAndTargets(source.getId(), candidateProfileIds);
+        Map<UUID, Proposal> proposalMap = new HashMap<>();
+        for (Proposal p : proposals) {
+            UUID partnerId = p.getFromProfile().getId().equals(source.getId())
+                    ? p.getToProfile().getId()
+                    : p.getFromProfile().getId();
+            proposalMap.putIfAbsent(partnerId, p);
+        }
+
+        Map<UUID, CrmMatchRecommendation> recommendationMap = recommendationRepository
+                .findByCustomerProfileIdAndCandidateProfileIdIn(source.getId(), candidateProfileIds)
+                .stream()
+                .collect(Collectors.toMap(r -> r.getCandidateProfile().getId(), r -> r, (a, b) -> a));
+
+        Map<String, MatchInterestPair> pairMap = mutualInterestService != null && !allEligibleCandidates.isEmpty()
+                ? mutualInterestService.findPairsByKeys(
+                        allEligibleCandidates.stream()
+                                .map(c -> CanonicalPairKey.pairKey(source.getId(), c.getId()))
+                                .toList()
+                )
+                : Map.of();
+
+        List<MatchSuggestionResponse> suggestions = allEligibleCandidates.stream()
                 .map(candidate -> toSuggestionResponse(
                         crmCase,
                         source,
                         candidate,
                         sourceParent,
-                        preferences
+                        preferences,
+                        parentProfileMap.get(candidate.getUserAccount().getId()),
+                        proposalMap.get(candidate.getId()),
+                        mediaFileMap.get(candidate.getId()),
+                        recommendationMap.get(candidate.getId()),
+                        pairMap.get(CanonicalPairKey.pairKey(source.getId(), candidate.getId()))
                 ))
                 .toList();
 
         List<MatchSuggestionResponse> filtered = suggestions.stream()
-
                 .filter(m -> isBlank(search)
                         || contains(m.getCandidateName(), search)
                         || contains(m.getParentName(), search)
@@ -162,7 +329,6 @@ public class MatchSuggestionService {
                         || contains(m.getMaslak(), search)
                         || contains(m.getEducation(), search)
                         || contains(m.getProfessionType(), search))
-
                 .filter(m -> isBlank(district) || equalsIgnoreCase(m.getDistrict(), district))
                 .filter(m -> isBlank(state) || equalsIgnoreCase(m.getState(), state))
                 .filter(m -> isBlank(caste) || equalsIgnoreCase(m.getCaste(), caste))
@@ -170,38 +336,44 @@ public class MatchSuggestionService {
                 .filter(m -> isBlank(education) || equalsIgnoreCase(m.getEducation(), education))
                 .filter(m -> isBlank(professionType) || equalsIgnoreCase(m.getProfessionType(), professionType))
                 .filter(m -> isBlank(familyType) || equalsIgnoreCase(m.getFamilyType(), familyType))
-
                 .filter(m -> minAge == null || (m.getAge() != null && m.getAge() >= minAge))
                 .filter(m -> maxAge == null || (m.getAge() != null && m.getAge() <= maxAge))
-
                 .filter(m -> minIncome == null || (m.getMonthlyIncome() != null && m.getMonthlyIncome() >= minIncome))
                 .filter(m -> maxIncome == null || (m.getMonthlyIncome() != null && m.getMonthlyIncome() <= maxIncome))
-
                 .filter(m -> !Boolean.TRUE.equals(verifiedOnly) || m.isVerified())
                 .filter(m -> !Boolean.TRUE.equals(hasPhotoOnly) || m.isHasProfilePhoto())
                 .filter(m -> !Boolean.TRUE.equals(notPreviouslyProposed) || !m.isAlreadyProposed())
-
                 .filter(m -> isBlank(readiness) || equalsIgnoreCase(m.getDispatchReadiness(), readiness))
-
                 .filter(m -> minScore == null || (m.getCompatibilityScore() != null && m.getCompatibilityScore() >= minScore))
                 .filter(m -> maxScore == null || (m.getCompatibilityScore() != null && m.getCompatibilityScore() <= maxScore))
-
                 .sorted(getMatchSortComparator(sort))
                 .toList();
 
+        int totalElements = filtered.size();
+        int totalPages = (int) Math.ceil((double) totalElements / (double) pageSize);
+
+        int fromIndex = pageNumber * pageSize;
+        List<MatchSuggestionResponse> pageContent;
+        if (fromIndex >= totalElements) {
+            pageContent = List.of();
+        } else {
+            int toIndex = Math.min(fromIndex + pageSize, totalElements);
+            pageContent = filtered.subList(fromIndex, toIndex);
+        }
+
+        boolean isLast = totalPages == 0 || pageNumber >= totalPages - 1;
+
         return MatchSuggestionPageResponse.builder()
                 .sourceProfile(toSourceProfileResponse(source, sourceParent, crmCase))
-                .matches(filtered != null ? filtered : List.of())
+                .matches(pageContent)
                 .filters(defaultFilters())
-                .page(candidatePage.getNumber())
-                .size(candidatePage.getSize())
-                .totalElements(filtered.size())
-                .totalPages(filtered.isEmpty() ? 0 : 1)
-                .last(true)
+                .page(pageNumber)
+                .size(pageSize)
+                .totalElements(totalElements)
+                .totalPages(totalPages)
+                .last(isLast)
                 .build();
     }
-
-
 
     @Transactional(readOnly = true)
     public CompatibilityResponse compatibility(
@@ -220,7 +392,6 @@ public class MatchSuggestionService {
                 source.getId(),
                 "Compatibility viewed with profile " + target.getId()
         );
-
 
         ParentProfile sourceParent = parentProfileRepository
                 .findByUserAccountId(source.getUserAccount().getId())
@@ -243,6 +414,68 @@ public class MatchSuggestionService {
         );
     }
 
+    @Transactional(readOnly = true)
+    public MatchSuggestionResponse getCandidatePreview(
+            UUID sourceProfileId,
+            UUID targetProfileId
+    ) {
+        UserProfile source = userProfileRepository.findById(sourceProfileId)
+                .orElseThrow(() -> new EntityNotFoundException("Source profile not found"));
+
+        UserProfile target = userProfileRepository.findById(targetProfileId)
+                .orElseThrow(() -> new EntityNotFoundException("Target profile not found"));
+
+        auditLogService.record(
+                AuditAction.CANDIDATE_PREVIEW_OPENED,
+                AuditEntityType.USER_PROFILE,
+                target.getId(),
+                "Candidate preview opened from Find Matches"
+        );
+
+        ParentProfile sourceParent = parentProfileRepository
+                .findByUserAccountId(source.getUserAccount().getId())
+                .orElse(null);
+
+        UserPreferences preferences = userPreferencesRepository
+                .findByUserProfileId(source.getId())
+                .orElse(null);
+
+        CrmCase crmCase = crmCaseRepository
+                .findTopByUserAccountIdOrderByUpdatedAtDesc(source.getUserAccount().getId())
+                .orElse(null);
+
+        ParentProfile targetParent = parentProfileRepository
+                .findByUserAccountId(target.getUserAccount().getId())
+                .orElse(null);
+
+        Proposal latestProposal = proposalRepository
+                .findTopByProfiles(source.getId(), target.getId())
+                .orElse(null);
+
+        MediaFile profilePhoto = mediaFileRepository
+                .findTopByUserProfileIdAndMediaTypeAndPrimaryTrueAndDeletedFalseOrderByCreatedAtDesc(
+                        target.getId(),
+                        MediaType.PROFILE_PHOTO
+                )
+                .orElse(null);
+
+        CrmMatchRecommendation rec = recommendationRepository
+                .findByCustomerProfileIdAndCandidateProfileIdWithProfiles(source.getId(), target.getId())
+                .orElse(null);
+
+        return toSuggestionResponse(
+                crmCase,
+                source,
+                target,
+                sourceParent,
+                preferences,
+                targetParent,
+                latestProposal,
+                profilePhoto,
+                rec
+        );
+    }
+
     private MatchSuggestionResponse toSuggestionResponse(
             CrmCase crmCase,
             UserProfile source,
@@ -254,6 +487,66 @@ public class MatchSuggestionService {
                 .findByUserAccountId(candidate.getUserAccount().getId())
                 .orElse(null);
 
+        Proposal latestProposal = proposalRepository
+                .findTopByProfiles(source.getId(), candidate.getId())
+                .orElse(null);
+
+        MediaFile profilePhoto = mediaFileRepository
+                .findTopByUserProfileIdAndMediaTypeAndPrimaryTrueAndDeletedFalseOrderByCreatedAtDesc(
+                        candidate.getId(),
+                        MediaType.PROFILE_PHOTO
+                )
+                .orElse(null);
+
+        CrmMatchRecommendation rec = recommendationRepository
+                .findByCustomerProfileIdAndCandidateProfileIdWithProfiles(source.getId(), candidate.getId())
+                .orElse(null);
+
+        return toSuggestionResponse(
+                crmCase,
+                source,
+                candidate,
+                sourceParent,
+                preferences,
+                targetParent,
+                latestProposal,
+                profilePhoto,
+                rec
+        );
+    }
+
+    private MatchSuggestionResponse toSuggestionResponse(
+            CrmCase crmCase,
+            UserProfile source,
+            UserProfile candidate,
+            ParentProfile sourceParent,
+            UserPreferences preferences,
+            ParentProfile targetParent,
+            Proposal latestProposal,
+            MediaFile profilePhoto,
+            CrmMatchRecommendation rec
+    ) {
+        MatchInterestPair pair = mutualInterestService != null
+                ? mutualInterestService.findPairsByKeys(List.of(CanonicalPairKey.pairKey(source.getId(), candidate.getId())))
+                        .get(CanonicalPairKey.pairKey(source.getId(), candidate.getId()))
+                : null;
+        return toSuggestionResponse(
+                crmCase, source, candidate, sourceParent, preferences, targetParent, latestProposal, profilePhoto, rec, pair
+        );
+    }
+
+    private MatchSuggestionResponse toSuggestionResponse(
+            CrmCase crmCase,
+            UserProfile source,
+            UserProfile candidate,
+            ParentProfile sourceParent,
+            UserPreferences preferences,
+            ParentProfile targetParent,
+            Proposal latestProposal,
+            MediaFile profilePhoto,
+            CrmMatchRecommendation rec,
+            MatchInterestPair pair
+    ) {
         CompatibilityResponse compatibility = matchScoreEngineService.calculate(
                 source,
                 candidate,
@@ -261,10 +554,6 @@ public class MatchSuggestionService {
                 targetParent,
                 preferences
         );
-
-        Proposal latestProposal = proposalRepository
-                .findTopByProfiles(source.getId(), candidate.getId())
-                .orElse(null);
 
         boolean alreadyProposed = latestProposal != null;
 
@@ -281,22 +570,39 @@ public class MatchSuggestionService {
                         compatibility.getTotalScore()
                 );
 
-        MediaFile profilePhoto = mediaFileRepository
-                .findTopByUserProfileIdAndMediaTypeAndPrimaryTrueAndDeletedFalseOrderByCreatedAtDesc(
-                        candidate.getId(),
-                        MediaType.PROFILE_PHOTO
-                )
-                .orElse(null);
-
         boolean hasProfilePhoto = profilePhoto != null;
 
         boolean profilePhotoVerified = profilePhoto != null
                 && profilePhoto.getReviewStatus() == MediaReviewStatus.APPROVED;
 
+        boolean previouslyShared = rec != null && rec.getShareCount() > 0;
+        int shareCount = rec != null ? rec.getShareCount() : 0;
+        Instant lastSharedAt = rec != null ? rec.getLastSharedAt() : null;
+        String lastFeedbackStatus = rec != null && rec.getCurrentStatus() != null ? rec.getCurrentStatus().name() : null;
+        boolean hasPendingFeedback = rec != null && (
+                rec.getCurrentStatus() == RecommendationStatus.AWAITING_FEEDBACK
+                || rec.getCurrentStatus() == RecommendationStatus.MAYBE
+        );
+        boolean canReshare = rec != null ? lifecycleManager.canReshareRecommendation(rec) : true;
+        String reshareBlockReason = rec != null ? lifecycleManager.getReshareBlockReasonForRecommendation(rec) : null;
+        boolean formalWorkflowLinked = rec != null && (rec.getFormalProposal() != null || rec.getFormalRishtaRequest() != null);
+        List<RecommendationActionOption> availableActions = crmRecommendationService != null
+                ? crmRecommendationService.determineAvailableActions(rec, source, candidate)
+                : List.of();
+
+        boolean customerAuthorized = familyConsentService != null
+                && familyConsentService.hasActiveAuthorizationForPair(source, candidate.getId());
+        boolean candidateAuthorized = familyConsentService != null
+                && familyConsentService.hasActiveAuthorizationForPair(candidate, source.getId());
+        MutualInterestState mutualState = pair != null && pair.getMutualState() != null
+                ? pair.getMutualState()
+                : MutualInterestState.NO_INTEREST;
+
         return MatchSuggestionResponse.builder()
                 .profileId(candidate.getId())
                 .userId(candidate.getUserAccount().getId())
                 .displayId(candidate.getDisplayId())
+                .businessId(candidate.getDisplayId())
                 .candidateName(candidate.getCandidateFirstName())
 
                 .parentName(targetParent != null ? targetParent.getParentName() : null)
@@ -372,6 +678,28 @@ public class MatchSuggestionService {
                 .riskFlags(compatibility.getRiskFlags())
                 .compatibilityBreakdown(compatibility.getBreakdown())
 
+                // Phase 4: CRM Recommendation & History Metadata
+                .recommendationId(rec != null ? rec.getId() : null)
+                .previouslyShared(previouslyShared)
+                .shareCount(shareCount)
+                .lastSharedAt(lastSharedAt)
+                .lastFeedbackStatus(lastFeedbackStatus)
+                .hasPendingFeedback(hasPendingFeedback)
+                .canReshare(canReshare)
+                .reshareBlockReason(reshareBlockReason)
+                .formalWorkflowLinked(formalWorkflowLinked)
+                .availableActions(availableActions)
+
+                .mutualPairId(pair != null ? pair.getId() : null)
+                .mutualPairBusinessId(pair != null ? pair.getBusinessId() : null)
+                .mutualState(mutualState.name())
+                .mutualStateLabel(MutualInterestService.toAdminLabel(mutualState))
+                .customerFamilyAuthorized(customerAuthorized)
+                .candidateFamilyAuthorized(candidateAuthorized)
+                .mutualInterestEligibleForFormal(mutualState == MutualInterestState.ELIGIBLE_FOR_FORMAL)
+                .consentBlockReason(pair != null && mutualState != MutualInterestState.ELIGIBLE_FOR_FORMAL
+                        && mutualState != MutualInterestState.FORMAL_LINKED ? pair.getLastStateReason() : null)
+
                 .build();
     }
 
@@ -384,8 +712,10 @@ public class MatchSuggestionService {
                 .profileId(source.getId())
                 .userId(source.getUserAccount().getId())
                 .crmCaseId(crmCase != null ? crmCase.getId() : null)
+                .crmCaseBusinessId(crmCase != null ? crmCase.getBusinessId() : null)
 
                 .displayId(source.getDisplayId())
+                .businessId(source.getDisplayId())
                 .candidateName(source.getCandidateFirstName())
 
                 .parentName(parent != null ? parent.getParentName() : null)
@@ -435,45 +765,6 @@ public class MatchSuggestionService {
                 ))
                 .build();
     }
-    @Transactional(readOnly = true)
-    public MatchSuggestionResponse getCandidatePreview(
-            UUID sourceProfileId,
-            UUID targetProfileId
-    ) {
-        UserProfile source = userProfileRepository.findById(sourceProfileId)
-                .orElseThrow(() -> new EntityNotFoundException("Source profile not found"));
-
-        UserProfile target = userProfileRepository.findById(targetProfileId)
-                .orElseThrow(() -> new EntityNotFoundException("Target profile not found"));
-
-        auditLogService.record(
-                AuditAction.CANDIDATE_PREVIEW_OPENED,
-                AuditEntityType.USER_PROFILE,
-                target.getId(),
-                "Candidate preview opened from Find Matches"
-        );
-
-        ParentProfile sourceParent = parentProfileRepository
-                .findByUserAccountId(source.getUserAccount().getId())
-                .orElse(null);
-
-        UserPreferences preferences = userPreferencesRepository
-                .findByUserProfileId(source.getId())
-                .orElse(null);
-
-        CrmCase crmCase = crmCaseRepository
-                .findTopByUserAccountIdOrderByUpdatedAtDesc(source.getUserAccount().getId())
-                .orElse(null);
-
-        return toSuggestionResponse(
-                crmCase,
-                source,
-                target,
-                sourceParent,
-                preferences
-        );
-    }
-
 
     private boolean isBlank(String value) {
         return value == null || value.trim().isBlank();

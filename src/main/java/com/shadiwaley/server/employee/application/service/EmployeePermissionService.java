@@ -49,6 +49,13 @@ public class EmployeePermissionService {
                     "SUPPORT_MANAGE_ASSIGNED"
             );
 
+            case OPS_MANAGER -> List.of(
+                    "CRM_DASHBOARD_VIEW",
+                    "CRM_ANALYTICS_VIEW",
+                    "RISHTA_PIPELINE_VIEW",
+                    "CRM_CANCELLATION_REVIEW"
+            );
+
             case VERIFIER -> List.of(
                     "VERIFICATION_QUEUE_VIEW",
                     "PROFILE_VERIFY",

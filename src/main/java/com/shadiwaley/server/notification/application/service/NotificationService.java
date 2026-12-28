@@ -50,12 +50,15 @@ public class NotificationService {
         notificationRepository.save(notification);
     }
 
+    @Transactional
     public NotificationListResponse getMyNotifications(
             int page,
             int size
     ) {
 
         UUID userId = AuthUser.getCurrentUserId();
+        notificationRepository.deliverPendingConfirmations(userId);
+        notificationRepository.retireResolvedConfirmations(userId);
 
         Pageable pageable = PageRequest.of(
                 Math.max(page, 0),
@@ -63,7 +66,7 @@ public class NotificationService {
         );
 
         Page<UserNotification> notificationPage =
-                notificationRepository.findByUserAccountIdOrderByCreatedAtDesc(
+                notificationRepository.findByUserAccountIdOrderByCreatedAtDescIdDesc(
                         userId,
                         pageable
                 );
@@ -105,12 +108,7 @@ public class NotificationService {
     public void markAllAsRead() {
         UUID userId = AuthUser.getCurrentUserId();
 
-        notificationRepository.findByUserAccountIdAndReadFalse(userId)
-                .forEach(notification -> {
-                    notification.setRead(true);
-                    notification.setReadAt(Instant.now());
-                    notificationRepository.save(notification);
-                });
+        notificationRepository.markAllUnreadAsRead(userId, Instant.now());
     }
 
     private NotificationResponse toResponse(UserNotification notification) {
@@ -129,9 +127,12 @@ public class NotificationService {
                 .build();
     }
 
+    @Transactional
     public long getUnreadCount() {
 
         UUID userId = AuthUser.getCurrentUserId();
+        notificationRepository.deliverPendingConfirmations(userId);
+        notificationRepository.retireResolvedConfirmations(userId);
 
         return notificationRepository
                 .countByUserAccountIdAndReadFalse(userId);
@@ -145,11 +146,14 @@ public class NotificationService {
             case RISHTA_RECEIVED,
                  RISHTA_ACCEPTED,
                  RISHTA_REJECTED,
-                 RISHTA_CANCELLED
+                 RISHTA_CANCELLED,
+                 RELATIONSHIP_UPDATE
                     -> "RISHTA";
 
             case CHAT_OPENED
                     -> "CHAT";
+
+            case CONFIRMATION_REQUIRED -> "CONFIRMATION";
 
             case PROFILE_APPROVED,
                  PROFILE_REJECTED,

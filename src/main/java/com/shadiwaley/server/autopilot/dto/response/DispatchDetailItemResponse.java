@@ -14,9 +14,23 @@ public class DispatchDetailItemResponse {
 
     private UUID dispatchItemId;
 
+    private UUID sourceProfileId;
+
     private UUID candidateProfileId;
 
     private UUID proposalId;
+
+    private String proposalBusinessId;
+
+    private boolean proposalPaused;
+
+    private Long version;
+
+    private String respondedByName;
+
+    private boolean sourceWaliAuthorized;
+
+    private boolean recipientWaliAuthorized;
 
     private String candidateName;
 
@@ -37,6 +51,8 @@ public class DispatchDetailItemResponse {
     private AutopilotResponseStatus responseStatus;
 
     private boolean photoIncluded;
+
+    private String photoBlockedReason;
 
     private String providerName;
 

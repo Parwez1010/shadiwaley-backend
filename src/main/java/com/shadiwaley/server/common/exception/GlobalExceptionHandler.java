@@ -3,12 +3,17 @@ package com.shadiwaley.server.common.exception;
 import com.shadiwaley.server.common.response.ApiError;
 import com.shadiwaley.server.common.response.ApiResponse;
 import com.shadiwaley.server.common.response.ResponseFactory;
-import jakarta.persistence.EntityNotFoundException;
 import io.jsonwebtoken.JwtException;
+import jakarta.persistence.EntityNotFoundException;
+import jakarta.persistence.OptimisticLockException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.ErrorResponse;
@@ -19,6 +24,8 @@ import java.util.List;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -54,6 +61,65 @@ public class GlobalExceptionHandler {
         );
     }
 
+    @ExceptionHandler(IllegalStateException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<Object> handleIllegalState(IllegalStateException ex) {
+        String message = ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : "Invalid request state";
+        return ResponseFactory.failure(
+                message,
+                List.of(new ApiError(null, "BAD_REQUEST", message))
+        );
+    }
+
+    @ExceptionHandler(InvalidLifecycleTransitionException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<Object> handleInvalidLifecycleTransition(InvalidLifecycleTransitionException ex) {
+        String message = ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : "Invalid lifecycle transition";
+        return ResponseFactory.failure(
+                message,
+                List.of(new ApiError(null, ex.getCode(), message))
+        );
+    }
+
+    @ExceptionHandler(LifecycleConflictException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<Object> handleLifecycleConflict(LifecycleConflictException ex) {
+        String message = ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : "Lifecycle state conflict";
+        return ResponseFactory.failure(
+                message,
+                List.of(new ApiError(null, ex.getCode(), message))
+        );
+    }
+
+    @ExceptionHandler({ObjectOptimisticLockingFailureException.class, OptimisticLockException.class})
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<Object> handleOptimisticLock(Exception ex) {
+        String message = "This record was modified by another action. Please refresh and try again.";
+        return ResponseFactory.failure(
+                message,
+                List.of(new ApiError(null, "CONCURRENT_MODIFICATION", message))
+        );
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    @ResponseStatus(HttpStatus.CONFLICT)
+    public ApiResponse<Object> handleDataIntegrityViolation(DataIntegrityViolationException ex) {
+        String raw = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : "";
+        String message = raw != null && (raw.contains("uq_proposal") || raw.contains("uq_active_rishta"))
+                ? "An active proposal or rishta relationship already exists for this pair."
+                : "Data conflict prevented saving the requested change.";
+        return ResponseFactory.failure(
+                message,
+                List.of(new ApiError(null, "DATA_CONFLICT", message))
+        );
+    }
+
     @ExceptionHandler({AuthenticationException.class, JwtException.class})
     @ResponseStatus(HttpStatus.UNAUTHORIZED)
     public ApiResponse<Object> handleAuthentication(Exception ex) {
@@ -70,6 +136,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ApiResponse<Object>> handleGeneric(Exception ex) {
+        log.error("Unhandled exception: ", ex);
         // Preserve Spring MVC's status and protocol headers without exposing its exception details.
         if (ex instanceof ErrorResponse error) {
             HttpStatus status = HttpStatus.resolve(error.getStatusCode().value());

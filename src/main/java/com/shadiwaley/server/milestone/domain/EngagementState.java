@@ -1,0 +1,12 @@
+package com.shadiwaley.server.milestone.domain;
+
+public enum EngagementState {
+    NONE,
+    ENGAGEMENT_BEING_DISCUSSED,
+    ENGAGEMENT_PROPOSED,
+    ENGAGEMENT_CONFIRMATION_PENDING,
+    ENGAGEMENT_DATE_FIXED,
+    ENGAGEMENT_COMPLETED,
+    ENGAGEMENT_POSTPONED,
+    ENGAGEMENT_CANCELLED
+}

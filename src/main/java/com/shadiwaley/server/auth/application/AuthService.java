@@ -24,6 +24,7 @@ import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import com.shadiwaley.server.user.infrastructure.repository.UserAccountRepository;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
+import com.shadiwaley.server.common.businessid.BusinessIdGeneratorService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -50,6 +51,9 @@ public class AuthService {
     private final RefreshTokenService refreshTokenService;
     private final OtpFailureService otpFailureService;
     private final com.shadiwaley.server.revenue.application.service.SubscriptionLifecycleService subscriptionLifecycle;
+    
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private BusinessIdGeneratorService businessIdGeneratorService;
 
     @Value("${app.otp.expiry-minutes}")
     private long otpExpiryMinutes;
@@ -168,8 +172,9 @@ public class AuthService {
             throw new IllegalArgumentException("Invalid OTP. Remaining attempts: " + remainingAttempts);
         }
 
-        session.setVerified(true);
-        otpSessionRepository.save(session);
+        if (otpSessionRepository.consumeIfUsable(session.getId(), maxAttempts, Instant.now()) != 1) {
+            throw new IllegalArgumentException("OTP is no longer usable. Please request a new OTP.");
+        }
 
         boolean isNewUser = false;
 
@@ -189,7 +194,7 @@ public class AuthService {
 
             UserProfile profile = new UserProfile();
             profile.setUserAccount(userAccount);
-            profile.setDisplayId(generateDisplayId(session.getSide().name()));
+            profile.setDisplayId(generateProfileDisplayId());
             UserProfile savedProfile = userProfileRepository.save(profile);
             subscriptionLifecycle.provisionFree(savedProfile);
 
@@ -270,9 +275,17 @@ public class AuthService {
     }
 
     private String generateDisplayId(String side) {
-        String prefix = side.equals("BOY") ? "BL" : "GL";
-        String random = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
-        return "#" + prefix + "-" + random;
+        return generateProfileDisplayId();
+    }
+
+    private String generateProfileDisplayId() {
+        if (businessIdGeneratorService != null) {
+            return businessIdGeneratorService.nextProfileId();
+        }
+        if (BusinessIdGeneratorService.getInstance() != null) {
+            return BusinessIdGeneratorService.getInstance().nextProfileId();
+        }
+        return "QBL-PRF-000001";
     }
 
     private String generateRefreshToken() {

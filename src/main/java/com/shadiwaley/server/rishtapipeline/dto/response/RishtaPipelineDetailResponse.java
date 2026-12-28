@@ -1,5 +1,7 @@
 package com.shadiwaley.server.rishtapipeline.dto.response;
 
+import com.shadiwaley.server.milestone.dto.response.AdminRelationshipMilestoneResponse;
+import com.shadiwaley.server.mutualinterest.dto.MutualInterestPairResponse;
 import com.shadiwaley.server.proposal.dto.response.ProposalResponse;
 import com.shadiwaley.server.proposal.dto.response.ProposalStatusHistoryResponse;
 import com.shadiwaley.server.revenue.dto.response.SubscriptionResponse;
@@ -25,5 +27,9 @@ public class RishtaPipelineDetailResponse {
     private List<PipelineFollowUpResponse> followUps;
 
     private List<PipelineTimelineResponse> timeline;
+
+    private MutualInterestPairResponse mutualInterest;
+
+    private AdminRelationshipMilestoneResponse milestones;
 
 }

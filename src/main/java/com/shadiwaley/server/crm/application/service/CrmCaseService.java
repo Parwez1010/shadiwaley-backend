@@ -147,9 +147,8 @@ public class CrmCaseService {
                         .stream()
                         .map(this::toNoteResponse)
                         .toList())
-                .followUps(crmFollowUpRepository.findAll()
+                .followUps(crmFollowUpRepository.findByCrmCaseIdOrderByScheduledAtDesc(caseId)
                         .stream()
-                        .filter(followUp -> followUp.getCrmCase().getId().equals(caseId))
                         .map(this::toFollowUpResponse)
                         .toList())
                 .build();
@@ -259,7 +258,18 @@ public class CrmCaseService {
 
     @Transactional
     public CrmFollowUpResponse createFollowUp(UUID caseId, CreateFollowUpRequest request) {
-        CrmCase crmCase = getCase(caseId);
+        CrmCase crmCase = crmCaseRepository.lockForFollowUpCreation(caseId)
+                .orElseThrow(() -> new EntityNotFoundException("CRM case not found"));
+        assertCrmAgentCanAccessCase(crmCase);
+        if (crmCase.getStatus() == CrmCaseStatus.CLOSED || isClosedStage(crmCase.getStage())) {
+            throw new IllegalStateException("This CRM case is closed");
+        }
+        var existing = crmFollowUpRepository
+                .findFirstByCrmCaseIdAndProposalIsNullAndStatusAndScheduledAtAndChannelAndPurposeOrderById(
+                        caseId, CrmFollowUpStatus.SCHEDULED, request.getScheduledAt(), request.getChannel(), request.getPurpose());
+        if (existing.isPresent()) {
+            return toFollowUpResponse(existing.get());
+        }
 
         CrmFollowUp followUp = new CrmFollowUp();
         followUp.setCrmCase(crmCase);
@@ -342,8 +352,10 @@ public class CrmCaseService {
     }
 
     private CrmCase getCase(UUID caseId) {
-        return crmCaseRepository.findById(caseId)
+        CrmCase crmCase = crmCaseRepository.findById(caseId)
                 .orElseThrow(() -> new EntityNotFoundException("CRM case not found"));
+        assertCrmAgentCanAccessCase(crmCase);
+        return crmCase;
     }
     private EmployeeAccount getCurrentEmployeeOrNull() {
         Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
@@ -392,6 +404,8 @@ public class CrmCaseService {
 
         return CrmCaseResponse.builder()
                 .caseId(crmCase.getId())
+                .businessId(crmCase.getBusinessId())
+                .caseBusinessId(crmCase.getBusinessId())
                 .userId(user.getId())
                 .profileId(profile.getId())
                 .displayId(profile.getDisplayId())
@@ -442,6 +456,8 @@ public class CrmCaseService {
 
         return CrmFollowUpResponse.builder()
                 .followUpId(followUp.getId())
+                .businessId(followUp.getBusinessId())
+                .followUpBusinessId(followUp.getBusinessId())
                 .assignedEmployeeId(employee != null ? employee.getId() : null)
                 .assignedEmployeeName(employee != null ? employee.getFullName() : null)
                 .scheduledAt(followUp.getScheduledAt())
@@ -550,6 +566,11 @@ public class CrmCaseService {
             throw new IllegalArgumentException("Follow-up does not belong to this case");
         }
 
+        if (followUp.getStatus() == CrmFollowUpStatus.COMPLETED) {
+            return toFollowUpResponse(followUp);
+        }
+        assertOpenFollowUp(crmCase, followUp);
+
         followUp.setCompletedAt(Instant.now());
         followUp.setStatus(CrmFollowUpStatus.COMPLETED);
         followUp.setOutcome(request.getNote());
@@ -634,6 +655,22 @@ public class CrmCaseService {
                 || stage == CrmCaseStage.CLOSED_UNREACHABLE;
     }
 
+    private void assertOpenFollowUp(CrmCase crmCase, CrmFollowUp followUp) {
+        if (followUp.getProposal() != null && followUp.getProposal().isPaused()) {
+            throw new com.shadiwaley.server.common.exception.LifecycleConflictException(
+                    "PROPOSAL_PAUSED",
+                    "Follow-ups cannot be completed or rescheduled while this proposal is paused"
+            );
+        }
+        if (crmCase.getStatus() == CrmCaseStatus.CLOSED || isClosedStage(crmCase.getStage())
+                || followUp.getStatus() != CrmFollowUpStatus.SCHEDULED
+                && followUp.getStatus() != CrmFollowUpStatus.MISSED
+                || followUp.getProposal() != null
+                && !crmFollowUpRepository.proposalAllowsFollowUp(followUp.getProposal().getId())) {
+            throw new IllegalStateException("This follow-up is no longer open");
+        }
+    }
+
     private boolean isActiveStage(CrmCaseStage stage) {
         return stage == CrmCaseStage.NEW
                 || stage == CrmCaseStage.CONTACT_PENDING
@@ -651,8 +688,6 @@ public class CrmCaseService {
             RescheduleFollowUpRequest request
     ) {
         CrmCase crmCase = getCase(caseId);
-        assertCrmAgentCanAccessCase(crmCase);
-
         CrmFollowUp followUp = crmFollowUpRepository.findById(followUpId)
                 .orElseThrow(() -> new EntityNotFoundException("Follow-up not found"));
 
@@ -660,11 +695,28 @@ public class CrmCaseService {
             throw new IllegalArgumentException("Follow-up does not belong to this case");
         }
 
+        assertOpenFollowUp(crmCase, followUp);
+        String purpose = request.getPurpose();
+        if (followUp.getPurpose().startsWith("[REC:")) {
+            int markerEnd = followUp.getPurpose().indexOf("] ");
+            if (markerEnd >= 0 && !purpose.startsWith(followUp.getPurpose().substring(0, markerEnd + 2))) {
+                purpose = followUp.getPurpose().substring(0, markerEnd + 2) + purpose;
+            }
+        }
+        if (purpose.length() > 200) {
+            throw new IllegalArgumentException("Follow-up purpose is too long");
+        }
+        if (followUp.getScheduledAt().equals(request.getScheduledAt())
+                && followUp.getChannel() == request.getChannel()
+                && java.util.Objects.equals(followUp.getPurpose(), purpose)) {
+            return toFollowUpResponse(followUp);
+        }
+
         Instant oldScheduledAt = followUp.getScheduledAt();
 
         followUp.setScheduledAt(request.getScheduledAt());
         followUp.setChannel(request.getChannel());
-        followUp.setPurpose(request.getPurpose());
+        followUp.setPurpose(purpose);
         followUp.setStatus(CrmFollowUpStatus.SCHEDULED);
         followUp.setCompletedAt(null);
         followUp.setOutcome(null);

@@ -18,6 +18,12 @@ public class RecordDispatchResponseResponse {
 
     private UUID proposalId;
 
+    private String proposalBusinessId;
+
+    private boolean proposalCreated;
+
+    private Long version;
+
     private RishtaPipelineStage pipelineStage;
 
     private Instant nextFollowUpAt;

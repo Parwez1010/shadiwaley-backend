@@ -1,5 +1,6 @@
 package com.shadiwaley.server.crm.infrastructure.entity;
 
+import com.shadiwaley.server.common.businessid.BusinessIdGeneratorService;
 import com.shadiwaley.server.crm.domain.CrmCasePriority;
 import com.shadiwaley.server.crm.domain.CrmCaseStage;
 import com.shadiwaley.server.crm.domain.CrmCaseStatus;
@@ -22,6 +23,13 @@ public class CrmCase {
 
     @Id
     private UUID id;
+
+    @Version
+    @Column(nullable = false)
+    private Long version;
+
+    @Column(name = "business_id", length = 32, unique = true, nullable = false, updatable = false)
+    private String businessId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_account_id", nullable = false)
@@ -87,6 +95,11 @@ public class CrmCase {
         if (status == null) status = CrmCaseStatus.OPEN;
         if (priority == null) priority = CrmCasePriority.MEDIUM;
         if (stage == null) stage = CrmCaseStage.CONTACT_PENDING;
+        if (businessId == null || businessId.isBlank()) {
+            businessId = BusinessIdGeneratorService.getInstance() != null
+                    ? BusinessIdGeneratorService.getInstance().nextCrmCaseId()
+                    : BusinessIdGeneratorService.fallbackId(BusinessIdGeneratorService.EntityPrefix.CRM_CASE);
+        }
 
         createdAt = now;
         updatedAt = now;

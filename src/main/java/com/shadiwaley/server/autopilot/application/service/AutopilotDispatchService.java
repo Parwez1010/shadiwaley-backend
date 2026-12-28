@@ -3,6 +3,16 @@ package com.shadiwaley.server.autopilot.application.service;
 import com.shadiwaley.server.audit.application.service.AuditLogService;
 import com.shadiwaley.server.audit.domain.AuditAction;
 import com.shadiwaley.server.audit.domain.AuditEntityType;
+import com.shadiwaley.server.availability.application.service.ProfileAvailabilityService;
+import com.shadiwaley.server.common.exception.LifecycleConflictException;
+import com.shadiwaley.server.consent.application.service.FamilyConsentService;
+import com.shadiwaley.server.consent.application.service.PhotoPrivacyGateService;
+import com.shadiwaley.server.consent.infrastructure.entity.FamilyConsentAuthorization;
+import com.shadiwaley.server.mutualinterest.application.service.MutualInterestService;
+import com.shadiwaley.server.mutualinterest.domain.SideInterestDecision;
+import com.shadiwaley.server.mutualinterest.dto.RecordCrmMutualDecisionRequest;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import com.shadiwaley.server.autopilot.domain.*;
 import com.shadiwaley.server.autopilot.dto.request.*;
 import com.shadiwaley.server.autopilot.dto.response.*;
@@ -28,11 +38,19 @@ import com.shadiwaley.server.parent.infrastructure.entity.ParentProfile;
 import com.shadiwaley.server.parent.infrastructure.repository.ParentProfileRepository;
 import com.shadiwaley.server.profile.infrastructure.entity.UserProfile;
 import com.shadiwaley.server.profile.infrastructure.repository.UserProfileRepository;
+import com.shadiwaley.server.proposal.application.service.ProposalDispatchService;
+import com.shadiwaley.server.proposal.application.service.ProposalLifecycleService;
+import com.shadiwaley.server.proposal.dto.request.SendProposalRequest;
+import com.shadiwaley.server.proposal.dto.response.ProposalResponse;
+import com.shadiwaley.server.proposal.domain.LifecycleActorType;
 import com.shadiwaley.server.proposal.domain.ProposalDispatchChannel;
 import com.shadiwaley.server.proposal.domain.ProposalSourceType;
 import com.shadiwaley.server.proposal.domain.ProposalStatus;
+import com.shadiwaley.server.proposal.domain.ProposalTransitionPolicy;
 import com.shadiwaley.server.proposal.infrastructure.entity.Proposal;
+import com.shadiwaley.server.proposal.infrastructure.entity.ProposalStatusHistory;
 import com.shadiwaley.server.proposal.infrastructure.repository.ProposalRepository;
+import com.shadiwaley.server.proposal.infrastructure.repository.ProposalStatusHistoryRepository;
 import com.shadiwaley.server.revenue.application.service.RevenueService;
 import com.shadiwaley.server.revenue.dto.response.SubscriptionResponse;
 import com.shadiwaley.server.rishtapipeline.application.service.RishtaPipelineStageResolver;
@@ -60,6 +78,8 @@ public class AutopilotDispatchService {
 
     private final UserProfileRepository userProfileRepository;
     private final ProposalRepository proposalRepository;
+    private final ProposalStatusHistoryRepository proposalStatusHistoryRepository;
+    private final ProposalLifecycleService proposalLifecycleService;
     private final AutopilotDispatchItemRepository dispatchItemRepository;
     private final AutopilotDispatchDraftRepository draftRepository;
 
@@ -72,6 +92,34 @@ public class AutopilotDispatchService {
 
     private final AuditLogService auditLogService;
     private final CrmCaseTimelineRepository crmCaseTimelineRepository;
+    private final PhotoPrivacyGateService photoPrivacyGateService;
+    private ProfileAvailabilityService profileAvailabilityService;
+    private ProposalDispatchService proposalDispatchService;
+    private FamilyConsentService familyConsentService;
+    private MutualInterestService mutualInterestService;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
+    @Autowired(required = false)
+    public void setProfileAvailabilityService(@Lazy ProfileAvailabilityService profileAvailabilityService) {
+        this.profileAvailabilityService = profileAvailabilityService;
+    }
+
+    @Autowired(required = false)
+    public void setProposalDispatchService(@Lazy ProposalDispatchService proposalDispatchService) {
+        this.proposalDispatchService = proposalDispatchService;
+    }
+
+    @Autowired(required = false)
+    public void setFamilyConsentService(@Lazy FamilyConsentService familyConsentService) {
+        this.familyConsentService = familyConsentService;
+    }
+
+    @Autowired(required = false)
+    public void setMutualInterestService(@Lazy MutualInterestService mutualInterestService) {
+        this.mutualInterestService = mutualInterestService;
+    }
 
     @Transactional(readOnly = true)
     public AutopilotQueuePageResponse getQueue(
@@ -376,6 +424,24 @@ public class AutopilotDispatchService {
                 .findByUserAccountId(queue.getUserAccount().getId())
                 .orElse(null);
 
+        if (profileAvailabilityService != null && !profileAvailabilityService.isProfileAvailable(sourceProfile.getId())) {
+            return AutopilotDispatchSuggestionsResponse.builder()
+                    .sourceProfile(
+                            AutopilotSuggestionSourceProfileResponse.builder()
+                                    .userId(queue.getUserAccount().getId())
+                                    .profileId(sourceProfile.getId())
+                                    .candidateName(sourceProfile.getCandidateFirstName())
+                                    .side(queue.getUserAccount().getSide() != null
+                                            ? queue.getUserAccount().getSide().name()
+                                            : null)
+                                    .district(sourceParent != null ? sourceParent.getDistrict() : null)
+                                    .planName(queue.getPlanName())
+                                    .build()
+                    )
+                    .suggestions(List.of())
+                    .build();
+        }
+
         int safeLimit = Math.min(Math.max(limit, 1), 50);
 
         Pageable pageable = PageRequest.of(0, safeLimit * 3);
@@ -442,6 +508,9 @@ public class AutopilotDispatchService {
 
         boolean alreadyProposed = alreadyProposedForward || alreadyProposedReverse;
 
+        boolean candidateUnavailable = profileAvailabilityService != null
+                && !profileAvailabilityService.isProfileAvailable(candidate.getId());
+
         int score = calculateSimpleDispatchScore(queue, candidate, parent);
 
         List<String> reasons = new ArrayList<>();
@@ -455,7 +524,7 @@ public class AutopilotDispatchService {
             riskFlags.add("Profile completion is low");
         }
 
-        boolean canDispatch = !alreadyDispatched && !alreadyProposed;
+        boolean canDispatch = !alreadyDispatched && !alreadyProposed && !candidateUnavailable;
 
         String blockReason = null;
 
@@ -463,6 +532,8 @@ public class AutopilotDispatchService {
             blockReason = "This profile was already dispatched to this family.";
         } else if (alreadyProposed) {
             blockReason = "Proposal already exists for this profile pair.";
+        } else if (candidateUnavailable) {
+            blockReason = "Candidate profile is currently locked in a confirmed rishta.";
         }
 
         return AutopilotSuggestionItemResponse.builder()
@@ -572,6 +643,14 @@ public class AutopilotDispatchService {
 
         boolean canSend = true;
         String blockReason = null;
+        boolean anyPhotoIncluded = false;
+
+        if (profileAvailabilityService != null
+                && !profileAvailabilityService.isProfileAvailable(queue.getUserProfile().getId())) {
+            canSend = false;
+            blockReason = "Source profile is locked in a confirmed rishta.";
+            warnings.add(blockReason);
+        }
 
         for (UUID candidateProfileId : request.getCandidateProfileIds()) {
             UserProfile candidate = userProfileRepository.findById(candidateProfileId)
@@ -600,18 +679,37 @@ public class AutopilotDispatchService {
                 blockReason = "One or more selected profiles were already dispatched or proposed.";
             }
 
+            if (profileAvailabilityService != null && !profileAvailabilityService.isProfileAvailable(candidate.getId())) {
+                canSend = false;
+                String candidateLabel = candidate.getCandidateFirstName() != null
+                        ? candidate.getCandidateFirstName()
+                        : candidate.getDisplayId();
+                String lockMsg = candidateLabel + " is locked in a confirmed rishta and excluded from WhatsApp dispatch.";
+                blockReason = lockMsg;
+                warnings.add(lockMsg);
+            }
+
             ParentProfile parent = candidate.getUserAccount() != null
                     ? parentProfileRepository
                     .findByUserAccountId(candidate.getUserAccount().getId())
                     .orElse(null)
                     : null;
 
-            boolean photoIncluded = request.isShareProfilePhoto();
-
+            boolean photoIncluded = false;
             String photoBlockedReason = null;
-
             if (request.isShareProfilePhoto()) {
-                warnings.add("Photo sharing will follow current family consent rules.");
+                PhotoPrivacyGateService.PhotoGateDecision photoDecision =
+                        photoPrivacyGateService.evaluatePhotoSharing(queue.getUserProfile(), candidate);
+                photoIncluded = photoDecision.allowed();
+                photoBlockedReason = photoDecision.blockedReason();
+                if (!photoIncluded) {
+                    String candidateLabel = candidate.getCandidateFirstName() != null
+                            ? candidate.getCandidateFirstName()
+                            : candidate.getDisplayId();
+                    warnings.add("Text-only profile for " + candidateLabel + ": " + photoBlockedReason);
+                } else {
+                    anyPhotoIncluded = true;
+                }
             }
 
             items.add(
@@ -638,7 +736,7 @@ public class AutopilotDispatchService {
         draft.setQueue(queue);
         draft.setSourceProfile(queue.getUserProfile());
         draft.setChannel(request.getChannel());
-        draft.setShareProfilePhoto(request.isShareProfilePhoto());
+        draft.setShareProfilePhoto(request.isShareProfilePhoto() && anyPhotoIncluded);
         draft.setNote(request.getNote());
         draft.setMessagePreview(messagePreview);
         draft.setCandidateProfileIds(
@@ -754,6 +852,11 @@ public class AutopilotDispatchService {
                     .append(". ")
                     .append(item.getSummaryText())
                     .append("\n");
+            if (item.isPhotoIncluded()) {
+                builder.append("   Photo: Included (verified mutual interest & Wali consent)\n");
+            } else if (item.getPhotoBlockedReason() != null) {
+                builder.append("   Photo: Withheld (Text-only - ").append(item.getPhotoBlockedReason()).append(")\n");
+            }
         }
 
         if (note != null && !note.isBlank()) {
@@ -820,16 +923,70 @@ public class AutopilotDispatchService {
 
         AutopilotDispatchBatch savedBatch = batchRepository.save(batch);
 
+        if (profileAvailabilityService != null
+                && draft.getSourceProfile() != null
+                && !profileAvailabilityService.isProfileAvailable(draft.getSourceProfile().getId())) {
+            throw new LifecycleConflictException(
+                    "PROFILE_UNAVAILABLE",
+                    "Source family is locked in a confirmed rishta; autopilot dispatch blocked."
+            );
+        }
+
         List<UUID> proposalIds = new ArrayList<>();
+        boolean anyPhotoIncluded = false;
+        int sentItemsCount = 0;
 
         for (UUID candidateId : candidateIds) {
             UserProfile candidate = userProfileRepository.findById(candidateId)
                     .orElseThrow(() -> new EntityNotFoundException("Candidate profile not found"));
 
+            if (profileAvailabilityService != null && !profileAvailabilityService.isProfileAvailable(candidate.getId())) {
+                AutopilotDispatchItem skippedItem = new AutopilotDispatchItem();
+                skippedItem.setDispatchBatch(savedBatch);
+                skippedItem.setQueue(queue);
+                skippedItem.setSourceProfile(draft.getSourceProfile());
+                skippedItem.setCandidateProfile(candidate);
+                skippedItem.setProposal(null);
+                skippedItem.setStatus(AutopilotDispatchItemStatus.SKIPPED);
+                skippedItem.setResponseStatus(AutopilotResponseStatus.NO_RESPONSE);
+                skippedItem.setMatchScore(80);
+                skippedItem.setCompatibilityScore(80);
+                skippedItem.setDispatchReadiness("SKIPPED");
+                skippedItem.setBlockReason("Skipped at send time: candidate profile is locked in a confirmed rishta.");
+                skippedItem.setPhotoIncluded(false);
+                skippedItem.setPhotoBlockedReason("Profile locked in confirmed rishta");
+                dispatchItemRepository.save(skippedItem);
+
+                createAutopilotTimelineEvent(
+                        queue,
+                        CrmTimelineEventType.AUTOPILOT_DISPATCH_SKIPPED,
+                        "Autopilot candidate skipped",
+                        "Skipped " + candidate.getDisplayId() + " at send time because profile is locked in a confirmed rishta."
+                );
+                createAutopilotAuditEvent(
+                        AuditAction.AUTOPILOT_DISPATCH_SKIPPED,
+                        candidate.getId(),
+                        "Autopilot send skipped locked candidate profile " + candidate.getDisplayId()
+                );
+                continue;
+            }
+
             validateNoActiveDuplicateDispatch(
                     draft.getSourceProfile().getId(),
                     candidate.getId()
             );
+
+            boolean itemPhotoIncluded = false;
+            String itemPhotoBlockedReason = null;
+            if (draft.isShareProfilePhoto()) {
+                PhotoPrivacyGateService.PhotoGateDecision photoDecision =
+                        photoPrivacyGateService.evaluatePhotoSharing(draft.getSourceProfile(), candidate);
+                itemPhotoIncluded = photoDecision.allowed();
+                itemPhotoBlockedReason = photoDecision.blockedReason();
+                if (itemPhotoIncluded) {
+                    anyPhotoIncluded = true;
+                }
+            }
 
             Proposal proposal = null;
 
@@ -838,7 +995,8 @@ public class AutopilotDispatchService {
                         queue,
                         draft.getSourceProfile(),
                         candidate,
-                        savedBatch
+                        savedBatch,
+                        itemPhotoIncluded
                 );
 
                 proposalIds.add(proposal.getId());
@@ -855,7 +1013,8 @@ public class AutopilotDispatchService {
             item.setMatchScore(80);
             item.setCompatibilityScore(80);
             item.setDispatchReadiness("SENT");
-            item.setPhotoIncluded(draft.isShareProfilePhoto());
+            item.setPhotoIncluded(itemPhotoIncluded);
+            item.setPhotoBlockedReason(itemPhotoBlockedReason);
 
             if (proposal != null) {
                 createAutopilotAuditEvent(
@@ -866,6 +1025,7 @@ public class AutopilotDispatchService {
             }
 
             dispatchItemRepository.save(item);
+            sentItemsCount++;
             createAutopilotTimelineEvent(
                     queue,
                     CrmTimelineEventType.AUTOPILOT_DISPATCH_SENT,
@@ -882,19 +1042,29 @@ public class AutopilotDispatchService {
             );
         }
 
-        queue.setQueueStatus(AutopilotQueueStatus.DISPATCHED);
-        queue.setLastDispatchAt(now);
-        queue.setDispatchCount(
-                queue.getDispatchCount() != null
-                        ? queue.getDispatchCount() + 1
-                        : 1
-        );
-        queue.setPendingResponseCount(
-                queue.getPendingResponseCount() != null
-                        ? queue.getPendingResponseCount() + candidateIds.size()
-                        : candidateIds.size()
-        );
+        if (sentItemsCount > 0) {
+            queue.setQueueStatus(AutopilotQueueStatus.DISPATCHED);
+            queue.setLastDispatchAt(now);
+            queue.setDispatchCount(
+                    queue.getDispatchCount() != null
+                            ? queue.getDispatchCount() + 1
+                            : 1
+            );
+            queue.setPendingResponseCount(
+                    queue.getPendingResponseCount() != null
+                            ? queue.getPendingResponseCount() + sentItemsCount
+                            : sentItemsCount
+            );
+        }
+        if (savedBatch.getItemsCount() != sentItemsCount) {
+            savedBatch.setItemsCount(sentItemsCount);
+        }
         queue.setNextDispatchDueAt(now.plusSeconds(resolveNextDispatchSeconds(queue)));
+
+        if (savedBatch.isShareProfilePhoto() != anyPhotoIncluded) {
+            savedBatch.setShareProfilePhoto(anyPhotoIncluded);
+            batchRepository.save(savedBatch);
+        }
 
         queueRepository.save(queue);
 
@@ -943,18 +1113,25 @@ public class AutopilotDispatchService {
             throw new IllegalStateException("This profile pair was already dispatched");
         }
 
-        boolean proposedForward = proposalRepository.existsByFromProfile_IdAndToProfile_Id(
+        Collection<ProposalStatus> activeProposalStatuses = ProposalTransitionPolicy.ACTIVE_STATUSES;
+
+        boolean proposedForward = proposalRepository.existsByFromProfileIdAndToProfileIdAndStatusIn(
                 sourceProfileId,
-                candidateProfileId
+                candidateProfileId,
+                activeProposalStatuses
         );
 
-        boolean proposedReverse = proposalRepository.existsByToProfile_IdAndFromProfile_Id(
+        boolean proposedReverse = proposalRepository.existsByToProfileIdAndFromProfileIdAndStatusIn(
                 sourceProfileId,
-                candidateProfileId
+                candidateProfileId,
+                activeProposalStatuses
         );
 
         if (proposedForward || proposedReverse) {
-            throw new IllegalStateException("Proposal already exists for this profile pair");
+            throw new com.shadiwaley.server.common.exception.LifecycleConflictException(
+                    "DUPLICATE_ACTIVE_PROPOSAL",
+                    "Active proposal already exists for this profile pair"
+            );
         }
     }
 
@@ -962,9 +1139,11 @@ public class AutopilotDispatchService {
             AutopilotDispatchQueue queue,
             UserProfile sourceProfile,
             UserProfile candidate,
-            AutopilotDispatchBatch batch
+            AutopilotDispatchBatch batch,
+            boolean photoIncluded
     ) {
         EmployeeAccount employee = permissionService.getCurrentEmployee();
+        Instant now = Instant.now();
 
         Proposal proposal = new Proposal();
         proposal.setFromProfile(sourceProfile);
@@ -975,14 +1154,28 @@ public class AutopilotDispatchService {
         proposal.setSourceType(ProposalSourceType.ASSISTED_DISPATCH);
         proposal.setNote("Created from Autopilot Dispatch Centre");
         proposal.setMatchScore(80);
-        proposal.setShareProfilePhoto(batch.isShareProfilePhoto());
+        proposal.setShareProfilePhoto(photoIncluded);
         proposal.setDispatchedByEmployee(employee);
         proposal.setDispatchedByName(employee != null ? employee.getFullName() : "System");
-        proposal.setDispatchedAt(Instant.now());
+        proposal.setDispatchedAt(now);
         proposal.setLastUpdatedByEmployee(employee);
         proposal.setLastUpdatedByName(employee != null ? employee.getFullName() : "System");
+        proposal.setLastUpdatedByActorType(employee != null ? LifecycleActorType.EMPLOYEE : LifecycleActorType.SYSTEM);
+        proposal.setLastStatusAt(now);
+        proposal.setLastUpdatedAt(now);
 
-        return proposalRepository.save(proposal);
+        Proposal saved = proposalRepository.save(proposal);
+
+        ProposalStatusHistory history = new ProposalStatusHistory();
+        history.setProposal(saved);
+        history.setStatus(ProposalStatus.SENT);
+        history.setNote("Proposal dispatched from Autopilot Dispatch Centre");
+        history.setActorEmployee(employee);
+        history.setActorType(employee != null ? LifecycleActorType.EMPLOYEE : LifecycleActorType.SYSTEM);
+        history.setActorName(employee != null ? employee.getFullName() : "System");
+        proposalStatusHistoryRepository.save(history);
+
+        return saved;
     }
 
     private long resolveNextDispatchSeconds(AutopilotDispatchQueue queue) {
@@ -1283,20 +1476,29 @@ public class AutopilotDispatchService {
                 .orElse(null)
                 : null;
 
+        UserProfile source = item.getSourceProfile();
+        UserProfile candidate = item.getCandidateProfile();
+        Proposal proposal = item.getProposal();
+        boolean sourceWaliAuthorized = familyConsentService != null && source != null && candidate != null
+                && familyConsentService.hasActiveAuthorizationForPair(source, candidate.getId());
+        boolean recipientWaliAuthorized = familyConsentService != null && candidate != null && source != null
+                && familyConsentService.hasActiveAuthorizationForPair(candidate, source.getId());
+
         return DispatchDetailItemResponse.builder()
                 .dispatchItemId(item.getId())
 
-                .candidateProfileId(item.getCandidateProfile() != null
-                        ? item.getCandidateProfile().getId()
-                        : null)
+                .sourceProfileId(source != null ? source.getId() : null)
+                .candidateProfileId(candidate != null ? candidate.getId() : null)
 
-                .proposalId(item.getProposal() != null
-                        ? item.getProposal().getId()
-                        : null)
+                .proposalId(proposal != null ? proposal.getId() : null)
+                .proposalBusinessId(proposal != null ? proposal.getBusinessId() : null)
+                .proposalPaused(proposal != null && proposal.isPaused())
+                .version(item.getVersion())
+                .respondedByName(item.getRespondedByName())
+                .sourceWaliAuthorized(sourceWaliAuthorized)
+                .recipientWaliAuthorized(recipientWaliAuthorized)
 
-                .candidateName(item.getCandidateProfile() != null
-                        ? item.getCandidateProfile().getCandidateFirstName()
-                        : null)
+                .candidateName(candidate != null ? candidate.getCandidateFirstName() : null)
 
                 .parentName(parent != null ? parent.getParentName() : null)
                 .parentPhone(parent != null ? parent.getParentPhone() : null)
@@ -1312,6 +1514,7 @@ public class AutopilotDispatchService {
                 .responseStatus(item.getResponseStatus())
 
                 .photoIncluded(item.isPhotoIncluded())
+                .photoBlockedReason(item.getPhotoBlockedReason())
 
                 .providerName(item.getProviderName())
                 .providerMessageId(item.getProviderMessageId())
@@ -1332,39 +1535,207 @@ public class AutopilotDispatchService {
             UUID dispatchItemId,
             RecordDispatchResponseRequest request
     ) {
-        AutopilotDispatchItem item = dispatchItemRepository.findById(dispatchItemId)
+        AutopilotDispatchItem item = dispatchItemRepository.findByIdForUpdate(dispatchItemId)
                 .orElseThrow(() -> new EntityNotFoundException("Dispatch item not found"));
 
         permissionService.assertCanViewQueue(item.getQueue());
+        EmployeeAccount actor = permissionService.getCurrentEmployee();
 
-        item.setResponseStatus(request.getResponseStatus());
-        item.setResponseNote(
-                request.getNote() != null && !request.getNote().isBlank()
-                        ? request.getNote().trim()
-                        : null
-        );
-        item.setRespondedAt(Instant.now());
+        if (request.getExpectedVersion() != null && !request.getExpectedVersion().equals(item.getVersion())) {
+            throw new LifecycleConflictException(
+                    "CONCURRENT_DISPATCH_UPDATE",
+                    "This dispatch item was already updated concurrently. Please refresh and try again."
+            );
+        }
 
-        item.setStatus(resolveItemStatusFromResponse(request.getResponseStatus()));
+        AutopilotResponseStatus targetResponse = request.getResponseStatus();
+        boolean wasUnresponded = item.getResponseStatus() == null || item.getResponseStatus() == AutopilotResponseStatus.NO_RESPONSE;
+
+        if (item.getRespondedAt() != null && !wasUnresponded) {
+            if (item.getResponseStatus() == targetResponse
+                    || item.getResponseStatus() == AutopilotResponseStatus.ACCEPTED
+                    || item.getResponseStatus() == AutopilotResponseStatus.NOT_INTERESTED
+                    || item.getResponseStatus() == AutopilotResponseStatus.REJECTED) {
+                throw new LifecycleConflictException(
+                        "DISPATCH_RESPONSE_ALREADY_RECORDED",
+                        "A response (" + item.getResponseStatus().name() + ") has already been recorded for this dispatch item."
+                );
+            }
+        }
+
+        UserProfile source = item.getSourceProfile();
+        UserProfile candidate = item.getCandidateProfile();
+        String trimmedNote = request.getNote() != null && !request.getNote().isBlank()
+                ? request.getNote().trim()
+                : null;
 
         Proposal proposal = item.getProposal();
+        if (proposal == null && source != null && candidate != null) {
+            proposal = proposalRepository.findTopByFromProfileIdAndToProfileIdOrderByCreatedAtDesc(source.getId(), candidate.getId())
+                    .filter(p -> ProposalTransitionPolicy.ACTIVE_STATUSES.contains(p.getStatus()))
+                    .or(() -> proposalRepository.findTopByFromProfileIdAndToProfileIdOrderByCreatedAtDesc(candidate.getId(), source.getId())
+                            .filter(p -> ProposalTransitionPolicy.ACTIVE_STATUSES.contains(p.getStatus())))
+                    .orElse(null);
+            if (proposal != null) {
+                item.setProposal(proposal);
+            }
+        }
 
-        if (proposal != null) {
-            ProposalStatus proposalStatus = resolveProposalStatusFromResponse(
-                    request.getResponseStatus()
+        if (proposal != null && proposal.isPaused()) {
+            throw new LifecycleConflictException(
+                    "PROPOSAL_PAUSED",
+                    "This proposal is currently paused for CRM review because a participant entered another confirmed rishta. Resume or cancel it first."
             );
+        }
 
-            proposal.setStatus(proposalStatus);
-            proposal.setUpdatedAt(Instant.now());
+        if (targetResponse != AutopilotResponseStatus.NO_RESPONSE
+                && profileAvailabilityService != null
+                && source != null
+                && candidate != null
+                && (proposal == null || proposal.getStatus() != ProposalStatus.ACCEPTED)) {
+            profileAvailabilityService.assertProfilesAvailableForMatchmaking(
+                    source.getId(),
+                    candidate.getId(),
+                    false
+            );
+        }
 
-            proposalRepository.save(proposal);
+        boolean requiresProposalFlow = targetResponse == AutopilotResponseStatus.ACCEPTED
+                || targetResponse == AutopilotResponseStatus.INTERESTED
+                || targetResponse == AutopilotResponseStatus.ASKED_FOR_MORE_DETAILS
+                || targetResponse == AutopilotResponseStatus.CALL_BACK
+                || targetResponse == AutopilotResponseStatus.FOLLOW_UP_REQUIRED;
 
+        boolean isDeclineFlow = targetResponse == AutopilotResponseStatus.NOT_INTERESTED
+                || targetResponse == AutopilotResponseStatus.REJECTED
+                || targetResponse == AutopilotResponseStatus.WRONG_CONTACT;
 
+        if (targetResponse == AutopilotResponseStatus.ACCEPTED) {
+            if (!Boolean.TRUE.equals(request.getRecipientWaliAuthorizationConfirmed())) {
+                throw new LifecycleConflictException(
+                        "GUARDIAN_AUTHORIZATION_REQUIRED",
+                        "Recording ACCEPTED requires confirmed recipient Wali / guardian authorization and structured evidence."
+                );
+            }
+            if (familyConsentService != null) {
+                familyConsentService.validateFullStructuredWaliEvidence(
+                        request.getRecipientGuardianName(),
+                        request.getRecipientGuardianRelation(),
+                        request.getRecipientAuthorizationSource(),
+                        request.getRecipientEvidenceReference(),
+                        request.getRecipientAuthorizedAt()
+                );
+            }
+        }
+
+        boolean proposalCreatedNow = false;
+        if (proposal == null && requiresProposalFlow) {
+            if (!Boolean.TRUE.equals(request.getCreateProposalFirst())) {
+                throw new LifecycleConflictException(
+                        "PROPOSAL_REQUIRED_FOR_RESPONSE",
+                        "This dispatch item has no linked formal proposal yet. Confirm creating the formal proposal first before recording " + targetResponse.name() + "."
+                );
+            }
+            if (proposalDispatchService == null) {
+                throw new IllegalStateException("ProposalDispatchService is required to create formal proposals from dispatch");
+            }
+            SendProposalRequest sendReq = new SendProposalRequest();
+            sendReq.setFromProfileId(source.getId());
+            sendReq.setToProfileId(candidate.getId());
+            sendReq.setCrmCaseId(item.getQueue() != null && item.getQueue().getCrmCase() != null
+                    ? item.getQueue().getCrmCase().getId()
+                    : null);
+            sendReq.setDispatchChannel(ProposalDispatchChannel.WHATSAPP_MANUAL);
+            sendReq.setSourceType(ProposalSourceType.ASSISTED_DISPATCH);
+            sendReq.setShareProfilePhoto(item.isPhotoIncluded());
+            sendReq.setNote(trimmedNote != null ? trimmedNote : "Formal proposal created from Autopilot manual WhatsApp response");
+            if (Boolean.TRUE.equals(request.getInitiatingWaliAuthorizationConfirmed())) {
+                sendReq.setWaliAuthorizationConfirmed(true);
+                sendReq.setGuardianName(request.getInitiatingGuardianName());
+                sendReq.setGuardianRelation(request.getInitiatingGuardianRelation());
+                sendReq.setAuthorizationSource(request.getInitiatingAuthorizationSource());
+                sendReq.setEvidenceReference(request.getInitiatingEvidenceReference());
+                sendReq.setAuthorizedAt(request.getInitiatingAuthorizedAt());
+            }
+            if (entityManager != null) {
+                entityManager.createNativeQuery("SELECT set_config('qabiltu.suppress_proposal_insert_notification', 'true', true)").getSingleResult();
+            }
+            ProposalResponse created;
+            try {
+                created = proposalDispatchService.sendProposal(sendReq);
+                if (entityManager != null) {
+                    entityManager.flush();
+                }
+            } finally {
+                if (entityManager != null) {
+                    entityManager.createNativeQuery("SELECT set_config('qabiltu.suppress_proposal_insert_notification', 'false', true)").getSingleResult();
+                }
+            }
+            proposal = proposalRepository.findById(created.getProposalId())
+                    .orElseThrow(() -> new EntityNotFoundException("Created proposal not found"));
+            item.setProposal(proposal);
+            proposalCreatedNow = true;
+        }
+
+        Instant now = Instant.now();
+        item.setResponseStatus(targetResponse);
+        item.setResponseNote(trimmedNote);
+        item.setRespondedAt(targetResponse == AutopilotResponseStatus.NO_RESPONSE ? null : now);
+        item.setStatus(resolveItemStatusFromResponse(targetResponse));
+        item.setRespondedByEmployee(actor);
+        item.setRespondedByName(actor != null ? actor.getFullName() : "System");
+
+        if (proposal != null && targetResponse != AutopilotResponseStatus.NO_RESPONSE) {
+            ProposalStatus proposalStatus = resolveProposalStatusFromResponse(targetResponse);
+            proposal = proposalLifecycleService.applyTransition(
+                    proposal,
+                    ProposalLifecycleService.TransitionCommand.builder()
+                            .proposalId(proposal.getId())
+                            .targetStatus(proposalStatus)
+                            .note(trimmedNote != null ? trimmedNote : "Manual WhatsApp response: " + targetResponse.name())
+                            .actorType(actor != null ? LifecycleActorType.EMPLOYEE : LifecycleActorType.SYSTEM)
+                            .actorEmployee(actor)
+                            .actorDisplayName(actor != null ? actor.getFullName() : "Autopilot")
+                            .pipelineContext(false)
+                            .syncLinkedRishtaRequest(true)
+                            .recipientWaliAuthorizationConfirmed(request.getRecipientWaliAuthorizationConfirmed())
+                            .recipientGuardianName(request.getRecipientGuardianName())
+                            .recipientGuardianRelation(request.getRecipientGuardianRelation())
+                            .recipientAuthorizationSource(request.getRecipientAuthorizationSource())
+                            .recipientEvidenceReference(request.getRecipientEvidenceReference())
+                            .recipientConsentScope(request.getRecipientConsentScope() != null
+                                    ? request.getRecipientConsentScope()
+                                    : "AUTOPILOT_WHATSAPP_RESPONSE_ACCEPT")
+                            .recipientAuthorizedAt(request.getRecipientAuthorizedAt())
+                            .build()
+            ).proposal();
+
+            if (targetResponse == AutopilotResponseStatus.ACCEPTED && familyConsentService != null && candidate != null && source != null) {
+                familyConsentService.findLatestActiveAuthorizationForPair(candidate.getId(), source.getId())
+                        .map(FamilyConsentAuthorization::getId)
+                        .ifPresent(item::setConsentAuthorizationId);
+            }
+        } else if (proposal == null && isDeclineFlow && mutualInterestService != null && source != null && candidate != null) {
+            RecordCrmMutualDecisionRequest declineReq = new RecordCrmMutualDecisionRequest();
+            declineReq.setAuthorizingProfileId(source.getId());
+            declineReq.setCandidateProfileId(candidate.getId());
+            declineReq.setCrmCaseId(item.getQueue() != null && item.getQueue().getCrmCase() != null
+                    ? item.getQueue().getCrmCase().getId()
+                    : null);
+            declineReq.setDecision(SideInterestDecision.REJECTED);
+            declineReq.setAuthorizationSource(request.getRecipientAuthorizationSource() != null
+                    ? request.getRecipientAuthorizationSource()
+                    : "WHATSAPP_CONFIRMATION");
+            declineReq.setEvidenceReference(request.getRecipientEvidenceReference());
+            declineReq.setAuthorizedAt(request.getRecipientAuthorizedAt() != null ? request.getRecipientAuthorizedAt() : now);
+            declineReq.setReason(trimmedNote != null ? trimmedNote : "Manual WhatsApp dispatch response: " + targetResponse.name());
+            mutualInterestService.recordCrmDecision(declineReq);
         }
 
         AutopilotDispatchQueue queue = item.getQueue();
 
-        if (queue != null && queue.getPendingResponseCount() != null && queue.getPendingResponseCount() > 0) {
+        if (wasUnresponded && targetResponse != AutopilotResponseStatus.NO_RESPONSE
+                && queue != null && queue.getPendingResponseCount() != null && queue.getPendingResponseCount() > 0) {
             queue.setPendingResponseCount(queue.getPendingResponseCount() - 1);
             queueRepository.save(queue);
         }
@@ -1373,19 +1744,22 @@ public class AutopilotDispatchService {
             createFollowUpFromDispatchResponse(item, request);
         }
 
-        AutopilotDispatchItem saved = dispatchItemRepository.save(item);
+        AutopilotDispatchItem saved = dispatchItemRepository.saveAndFlush(item);
 
         createAutopilotTimelineEvent(
                 saved.getQueue(),
                 CrmTimelineEventType.AUTOPILOT_RESPONSE_RECORDED,
                 "Autopilot response recorded",
                 "Response recorded as " + saved.getResponseStatus()
+                        + (proposalCreatedNow && proposal != null ? " (Created formal proposal " + proposal.getBusinessId() + ")" : "")
         );
 
         createAutopilotAuditEvent(
                 AuditAction.AUTOPILOT_RESPONSE_RECORDED,
                 saved.getSourceProfile().getId(),
                 "Autopilot response recorded: " + saved.getResponseStatus()
+                        + (proposal != null && proposal.getBusinessId() != null ? ", proposal=" + proposal.getBusinessId() : "")
+                        + (saved.getConsentAuthorizationId() != null ? ", consentAuthId=" + saved.getConsentAuthorizationId() : "")
         );
 
         updateBatchResponseStatus(saved.getDispatchBatch());
@@ -1398,6 +1772,9 @@ public class AutopilotDispatchService {
                 .dispatchItemId(saved.getId())
                 .responseStatus(saved.getResponseStatus())
                 .proposalId(proposal != null ? proposal.getId() : null)
+                .proposalBusinessId(proposal != null ? proposal.getBusinessId() : null)
+                .proposalCreated(proposalCreatedNow)
+                .version(saved.getVersion())
                 .pipelineStage(stage)
                 .nextFollowUpAt(request.getNextFollowUpAt())
                 .build();
@@ -1457,19 +1834,24 @@ public class AutopilotDispatchService {
             AutopilotDispatchItem item,
             RecordDispatchResponseRequest request
     ) {
-        if (item.getQueue() == null || item.getQueue().getCrmCase() == null) {
+        CrmCase crmCase = item.getQueue() != null && item.getQueue().getCrmCase() != null
+                ? item.getQueue().getCrmCase()
+                : (item.getProposal() != null ? item.getProposal().getCrmCase() : null);
+        if (crmCase == null) {
             return;
         }
 
         EmployeeAccount employee = permissionService.getCurrentEmployee();
 
         CrmFollowUp followUp = new CrmFollowUp();
-        followUp.setCrmCase(item.getQueue().getCrmCase());
+        followUp.setCrmCase(crmCase);
         followUp.setProposal(item.getProposal());
         followUp.setAssignedEmployee(
-                item.getQueue().getAssignedEmployee() != null
-                        ? item.getQueue().getAssignedEmployee()
-                        : employee
+                crmCase.getAssignedEmployee() != null
+                        ? crmCase.getAssignedEmployee()
+                        : (item.getQueue() != null && item.getQueue().getAssignedEmployee() != null
+                                ? item.getQueue().getAssignedEmployee()
+                                : employee)
         );
         followUp.setScheduledAt(request.getNextFollowUpAt());
         followUp.setStatus(CrmFollowUpStatus.SCHEDULED);
@@ -1482,7 +1864,8 @@ public class AutopilotDispatchService {
 
         crmFollowUpRepository.save(followUp);
 
-        item.getQueue().getCrmCase().setNextFollowUpAt(request.getNextFollowUpAt());
+        crmCase.setNextFollowUpAt(request.getNextFollowUpAt());
+        crmCaseRepository.save(crmCase);
     }
 
     private void updateBatchResponseStatus(AutopilotDispatchBatch batch) {
@@ -1647,6 +2030,10 @@ public class AutopilotDispatchService {
         }
 
         if (profile.getProfileStatus() == null) {
+            return false;
+        }
+
+        if (profileAvailabilityService != null && !profileAvailabilityService.isProfileAvailable(profile.getId())) {
             return false;
         }
 

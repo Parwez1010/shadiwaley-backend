@@ -13,8 +13,10 @@ public class MatchSourceProfileResponse {
     private UUID profileId;
     private UUID userId;
     private UUID crmCaseId;
+    private String crmCaseBusinessId;
 
     private String displayId;
+    private String businessId;
     private String candidateName;
 
     private String parentName;

@@ -17,8 +17,8 @@ import com.shadiwaley.server.profile.infrastructure.repository.UserProfileReposi
 import com.shadiwaley.server.proposal.infrastructure.repository.ProposalRepository;
 import com.shadiwaley.server.rishta.infrastructure.repository.RishtaRequestRepository;
 import com.shadiwaley.server.security.AuthUser;
-import com.shadiwaley.server.subscription.application.service.SubscriptionService;
-import com.shadiwaley.server.subscription.dto.response.SubscriptionResponse;
+import com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService;
+import com.shadiwaley.server.revenue.infrastructure.entity.FamilySubscription;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import com.shadiwaley.server.user.infrastructure.repository.UserAccountRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -37,7 +37,7 @@ public class CustomerAppService {
     private final UserAccountRepository userAccountRepository;
     private final UserProfileRepository userProfileRepository;
     private final ParentProfileRepository parentProfileRepository;
-    private final SubscriptionService subscriptionService;
+    private final SubscriptionEntitlementService subscriptionEntitlements;
     private final UserNotificationRepository notificationRepository;
     private final FamilyChatRoomRepository familyChatRoomRepository;
     private final RishtaRequestRepository rishtaRequestRepository;
@@ -63,12 +63,7 @@ public class CustomerAppService {
                 .findByUserAccountId(user.getId())
                 .orElse(null);
 
-        SubscriptionResponse subscription = null;
-
-        try {
-            subscription = subscriptionService.getMyPlan();
-        } catch (Exception ignored) {
-        }
+        FamilySubscription subscription = subscriptionEntitlements.current(userId);
 
         return CustomerMeResponse.builder()
                 .userId(user.getId())
@@ -84,16 +79,16 @@ public class CustomerAppService {
                         : "INCOMPLETE")
                 .completionPct(profile != null ? profile.getCompletionPct() : 0)
 
-                .planCode(subscription != null && subscription.getPlanType() != null
-                        ? subscription.getPlanType().name()
+                .planCode(subscription != null
+                        ? subscription.getPlanCode()
                         : null)
 
                 .planName(subscription != null
-                        ? subscription.getDisplayName()
+                        ? subscription.getPlanName()
                         : null)
 
-                .subscriptionStatus(subscription != null && subscription.getStatus() != null
-                        ? subscription.getStatus().name()
+                .subscriptionStatus(subscription != null && subscription.getSubscriptionStatus() != null
+                        ? subscription.getSubscriptionStatus().name()
                         : null)
 
                 .unreadNotificationsCount(notificationRepository.countByUserAccountIdAndReadFalse(user.getId()))
@@ -105,9 +100,10 @@ public class CustomerAppService {
 
     @Transactional(readOnly = true)
     public CustomerDashboardResponse getDashboard() {
+        return buildDashboard(getMe());
+    }
 
-        CustomerMeResponse me = getMe();
-
+    private CustomerDashboardResponse buildDashboard(CustomerMeResponse me) {
         List<CustomerDashboardResponse.ChecklistItem> checklist = new ArrayList<>();
 
         checklist.add(
@@ -127,19 +123,16 @@ public class CustomerAppService {
         );
 
         long proposalsSent = me.getUserId() != null
-                ? rishtaRequestRepository.findBySenderUserIdOrderByCreatedAtDesc(me.getUserId()).size()
+                ? rishtaRequestRepository.countBySenderUserId(me.getUserId())
                 : 0;
 
         long proposalsReceived = me.getUserId() != null
-                ? rishtaRequestRepository.findByReceiverUserIdOrderByCreatedAtDesc(me.getUserId()).size()
+                ? rishtaRequestRepository.countByReceiverUserId(me.getUserId())
                 : 0;
 
         long activeChats = me.getUserId() != null
                 ? familyChatRoomRepository
-                .findByBoyUserIdOrGirlUserIdOrderByUpdatedAtDesc(me.getUserId(), me.getUserId())
-                .stream()
-                .filter(room -> room.getStatus() == ChatRoomStatus.ACTIVE)
-                .count()
+                .countByParticipantAndStatus(me.getUserId(), ChatRoomStatus.ACTIVE)
                 : 0;
 
         CustomerDashboardResponse.DashboardMetrics metrics =
@@ -205,8 +198,10 @@ public class CustomerAppService {
 
     @Transactional(readOnly = true)
     public CustomerNavigationResponse getNavigation() {
-        CustomerMeResponse me = getMe();
+        return buildNavigation(getMe());
+    }
 
+    private CustomerNavigationResponse buildNavigation(CustomerMeResponse me) {
         String status = me.getProfileStatus() != null
                 ? me.getProfileStatus()
                 : "INCOMPLETE";
@@ -257,9 +252,9 @@ public class CustomerAppService {
 
         CustomerMeResponse me = getMe();
 
-        CustomerNavigationResponse navigation = getNavigation();
+        CustomerNavigationResponse navigation = buildNavigation(me);
 
-        CustomerDashboardResponse dashboard = getDashboard();
+        CustomerDashboardResponse dashboard = buildDashboard(me);
 
         return CustomerBootstrapResponse.builder()
                 .me(me)

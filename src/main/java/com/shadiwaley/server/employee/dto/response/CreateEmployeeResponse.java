@@ -11,6 +11,7 @@ import java.util.UUID;
 public class CreateEmployeeResponse {
 
     private UUID employeeId;
+    private String businessId;
 
     private String fullName;
 

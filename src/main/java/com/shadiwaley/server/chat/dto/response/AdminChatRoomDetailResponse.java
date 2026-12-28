@@ -34,6 +34,10 @@ public class AdminChatRoomDetailResponse {
 
     private boolean blocked;
 
+    private boolean chatFrozen;
+
+    private String frozenNotice;
+
     private boolean reported;
 
     private boolean needsAttention;

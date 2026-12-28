@@ -1,5 +1,6 @@
 package com.shadiwaley.server.profile.infrastructure.entity;
 
+import com.shadiwaley.server.common.businessid.BusinessIdGeneratorService;
 import com.shadiwaley.server.profile.domain.*;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import jakarta.persistence.*;
@@ -25,7 +26,7 @@ public class UserProfile {
     @JoinColumn(name = "user_account_id", nullable = false, unique = true)
     private UserAccount userAccount;
 
-    @Column(name = "display_id", length = 20, unique = true)
+    @Column(name = "display_id", length = 32, unique = true, nullable = false, updatable = false)
     private String displayId;
 
     @Column(name = "candidate_first_name", length = 100)
@@ -164,6 +165,11 @@ public class UserProfile {
         if (profileStatus == null) profileStatus = com.shadiwaley.server.profile.domain.ProfileStatus.INCOMPLETE;
         if (completionPct == null) completionPct = (short) 0;
         if (religion == null) religion = "ISLAM";
+        if (displayId == null || displayId.isBlank()) {
+            displayId = BusinessIdGeneratorService.getInstance() != null
+                    ? BusinessIdGeneratorService.getInstance().nextProfileId()
+                    : BusinessIdGeneratorService.fallbackId(BusinessIdGeneratorService.EntityPrefix.PROFILE);
+        }
 
         createdAt = now;
         updatedAt = now;
@@ -172,5 +178,13 @@ public class UserProfile {
     @PreUpdate
     public void preUpdate() {
         updatedAt = Instant.now();
+    }
+
+    public String getBusinessId() {
+        return displayId;
+    }
+
+    public void setBusinessId(String businessId) {
+        this.displayId = businessId;
     }
 }

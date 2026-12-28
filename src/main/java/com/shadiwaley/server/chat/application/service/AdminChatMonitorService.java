@@ -3,6 +3,7 @@ package com.shadiwaley.server.chat.application.service;
 import com.shadiwaley.server.audit.application.service.AuditLogService;
 import com.shadiwaley.server.audit.domain.AuditAction;
 import com.shadiwaley.server.audit.domain.AuditEntityType;
+import com.shadiwaley.server.availability.application.service.ProfileAvailabilityService;
 import com.shadiwaley.server.chat.domain.*;
 import com.shadiwaley.server.chat.dto.admin.request.AdminSendChatMessageRequest;
 import com.shadiwaley.server.chat.dto.request.AdminChatInternalNoteRequest;
@@ -10,6 +11,7 @@ import com.shadiwaley.server.chat.dto.response.*;
 import com.shadiwaley.server.chat.dto.websocket.AdminChatMonitorEvent;
 import com.shadiwaley.server.chat.infrastructure.entity.*;
 import com.shadiwaley.server.chat.infrastructure.repository.*;
+import com.shadiwaley.server.common.exception.LifecycleConflictException;
 import com.shadiwaley.server.communication.application.service.CommunicationCenterEventPublisher;
 import com.shadiwaley.server.communication.domain.CommunicationCenterEventType;
 import com.shadiwaley.server.communication.dto.websocket.CommunicationCenterEvent;
@@ -68,6 +70,23 @@ public class AdminChatMonitorService {
     private final UserAccountRepository userAccountRepositoryl;
     private final CommunicationCenterEventPublisher communicationCenterEventPublisher;
     private final UserProfileRepository userProfileRepository;
+
+    private ProfileAvailabilityService profileAvailabilityService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProfileAvailabilityService(
+            @org.springframework.context.annotation.Lazy ProfileAvailabilityService profileAvailabilityService
+    ) {
+        this.profileAvailabilityService = profileAvailabilityService;
+    }
+
+    private boolean isRoomFrozenByConfirmation(FamilyChatRoom room) {
+        return profileAvailabilityService != null && profileAvailabilityService.isRoomFrozenByConfirmation(room);
+    }
+
+    private String resolveFrozenNotice(boolean frozen) {
+        return frozen ? "This conversation is on hold while a linked relationship or participant is locked in a confirmed rishta." : null;
+    }
 
 
     @Transactional(readOnly = true)
@@ -340,6 +359,8 @@ public class AdminChatMonitorService {
 
         boolean crmAssigned =
                 room.getAssignedEmployee() != null;
+        boolean chatFrozen = isRoomFrozenByConfirmation(room);
+        boolean effectiveCanSend = crmAllowed && !chatFrozen;
 
         return AdminChatRoomResponse.builder()
                 .roomId(room.getId())
@@ -356,9 +377,9 @@ public class AdminChatMonitorService {
                         room.getAssignedEmployee() != null
                 )
 
-                .canIntervene(crmAllowed)
+                .canIntervene(effectiveCanSend)
 
-                .canSendMessage(crmAllowed)
+                .canSendMessage(effectiveCanSend)
                 .fromProfileId(from != null ? from.getProfileId() : null)
                 .fromCandidateName(from != null ? from.getCandidateName() : null)
                 .toProfileId(to != null ? to.getProfileId() : null)
@@ -366,6 +387,8 @@ public class AdminChatMonitorService {
                 .status(room.getStatus())
                 .chatMode(room.getChatMode())
                 .blocked(room.isBlocked())
+                .chatFrozen(chatFrozen)
+                .frozenNotice(resolveFrozenNotice(chatFrozen))
                 .reported(room.isReported())
                 .planCode(subscription != null ? subscription.getPlanCode() : null)
                 .planName(subscription != null ? subscription.getPlanName() : null)
@@ -374,8 +397,8 @@ public class AdminChatMonitorService {
                 .subscriptionEndAt(subscription != null ? subscription.getEndAt() : null)
                 .crmAssistanceAllowed(crmAllowed)
                 .crmAssigned(crmAssigned)
-                .canIntervene(crmAllowed)
-                .canSendMessage(crmAllowed)
+                .canIntervene(effectiveCanSend)
+                .canSendMessage(effectiveCanSend)
                 .fromParentName(from != null ? from.getParentName() : null)
                 .fromPhone(from != null ? from.getPhone() : null)
                 .fromSide(from != null ? from.getSide() : null)
@@ -407,6 +430,8 @@ public class AdminChatMonitorService {
         AdminChatParticipantResponse to =
                 resolveToParticipant(room);
 
+        boolean chatFrozen = isRoomFrozenByConfirmation(room);
+
         return AdminChatRoomDetailResponse.builder()
                 .roomId(room.getId())
                 .rishtaRequestId(room.getRishtaRequest() != null ? room.getRishtaRequest().getId() : null)
@@ -421,6 +446,8 @@ public class AdminChatMonitorService {
                 .chatMode(room.getChatMode())
                 .expectedSpeaker(resolveExpectedSpeaker(room))
                 .blocked(room.isBlocked())
+                .chatFrozen(chatFrozen)
+                .frozenNotice(resolveFrozenNotice(chatFrozen))
                 .reported(room.isReported())
                 .needsAttention(room.isNeedsAttention())
                 .lastReportReason(room.getLastReportReason())
@@ -1036,6 +1063,13 @@ public class AdminChatMonitorService {
             throw new IllegalArgumentException("Only active rooms can receive messages");
         }
 
+        if (isRoomFrozenByConfirmation(room)) {
+            throw new LifecycleConflictException(
+                    "CHAT_ROOM_ON_HOLD",
+                    "This conversation is on hold while a linked relationship or participant is locked in a confirmed rishta."
+            );
+        }
+
         UserAccount assistedUser = resolveAssistedUser(room, request.getAssistedUserId());
 
         FamilyChatMessage replyTo = null;
@@ -1372,6 +1406,13 @@ public class AdminChatMonitorService {
 
         if (room.isBlocked()) {
             throw new IllegalArgumentException("Chat room is blocked");
+        }
+
+        if (isRoomFrozenByConfirmation(room)) {
+            throw new LifecycleConflictException(
+                    "CHAT_ROOM_ON_HOLD",
+                    "This conversation is on hold while a linked relationship or participant is locked in a confirmed rishta."
+            );
         }
 
         UUID fromUser =

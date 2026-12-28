@@ -1,5 +1,6 @@
 package com.shadiwaley.server.rishta.dto.request;
 
+import com.shadiwaley.server.parent.domain.ParentRelation;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Getter;
@@ -16,4 +17,9 @@ public class CreateRishtaRequest {
 
     @Size(max = 500, message = "Message cannot exceed 500 characters")
     private String senderNote;
+
+    private Boolean waliAuthorizationConfirmed;
+    private Boolean guardianConfirmed;
+    private String guardianName;
+    private ParentRelation guardianRelation;
 }

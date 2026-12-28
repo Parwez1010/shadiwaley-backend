@@ -1,5 +1,6 @@
 package com.shadiwaley.server.employee.infrastructure.entity;
 
+import com.shadiwaley.server.common.businessid.BusinessIdGeneratorService;
 import com.shadiwaley.server.employee.domain.EmployeeAccountStatus;
 import com.shadiwaley.server.employee.domain.EmployeeRole;
 import com.shadiwaley.server.employee.domain.EmployeeStatus;
@@ -19,6 +20,9 @@ public class EmployeeAccount {
 
     @Id
     private UUID id;
+
+    @Column(name = "business_id", length = 32, unique = true, nullable = false, updatable = false)
+    private String businessId;
 
     @Column(name = "full_name", nullable = false, length = 150)
     private String fullName;
@@ -42,6 +46,9 @@ public class EmployeeAccount {
 
     @Column(name = "assigned_district", length = 100)
     private String assignedDistrict;
+
+    @Column(name = "assigned_languages", length = 255)
+    private String assignedLanguages;
 
     @Column(name = "base_salary", nullable = false)
     private Integer baseSalary;
@@ -101,6 +108,11 @@ public class EmployeeAccount {
         if (failedLoginAttempts == null) failedLoginAttempts = 0;
         if (accountStatus == null) {
             accountStatus = EmployeeAccountStatus.ACTIVE;
+        }
+        if (businessId == null || businessId.isBlank()) {
+            businessId = BusinessIdGeneratorService.getInstance() != null
+                    ? BusinessIdGeneratorService.getInstance().nextEmployeeId()
+                    : BusinessIdGeneratorService.fallbackId(BusinessIdGeneratorService.EntityPrefix.EMPLOYEE);
         }
 
         createdAt = now;

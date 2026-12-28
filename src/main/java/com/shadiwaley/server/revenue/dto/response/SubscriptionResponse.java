@@ -14,6 +14,7 @@ import java.util.UUID;
 public class SubscriptionResponse {
 
     private UUID subscriptionId;
+    private String businessId;
     private UUID userId;
     private UUID profileId;
 

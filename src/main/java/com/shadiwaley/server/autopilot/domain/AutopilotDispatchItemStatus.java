@@ -8,5 +8,6 @@ public enum AutopilotDispatchItemStatus {
     NOT_INTERESTED,
     ACCEPTED,
     REJECTED,
-    EXPIRED
+    EXPIRED,
+    SKIPPED
 }

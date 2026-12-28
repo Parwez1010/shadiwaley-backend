@@ -1,10 +1,26 @@
 package com.shadiwaley.server.profile.application.service;
 
+import com.shadiwaley.server.availability.application.service.ProfileAvailabilityService;
+import com.shadiwaley.server.availability.infrastructure.specification.ProfileAvailabilitySpecifications;
+import com.shadiwaley.server.common.exception.LifecycleConflictException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import com.shadiwaley.server.customer.proposal.application.service.CustomerProposalService;
 import com.shadiwaley.server.customer.savedprofile.infrastructure.repository.SavedProfileRepository;
 import com.shadiwaley.server.matchmaking.application.service.MatchScoreService;
+import com.shadiwaley.server.media.application.service.MediaService;
 import com.shadiwaley.server.media.domain.MediaReviewStatus;
 import com.shadiwaley.server.media.domain.MediaType;
+import com.shadiwaley.server.media.domain.MediaVisibility;
+import com.shadiwaley.server.media.domain.WhatsappConsent;
+import com.shadiwaley.server.media.dto.AuthorizedPhotoResponse;
+import com.shadiwaley.server.media.infrastructure.entity.MediaFile;
 import com.shadiwaley.server.media.infrastructure.repository.MediaFileRepository;
+import com.shadiwaley.server.mutualinterest.application.service.MutualInterestService;
+import com.shadiwaley.server.mutualinterest.domain.CanonicalPairKey;
+import com.shadiwaley.server.mutualinterest.dto.CustomerMutualInterestResponse;
+import com.shadiwaley.server.mutualinterest.infrastructure.entity.MatchInterestPair;
+import com.shadiwaley.server.mutualinterest.infrastructure.repository.MatchInterestPairRepository;
 import com.shadiwaley.server.parent.infrastructure.entity.ParentProfile;
 import com.shadiwaley.server.parent.infrastructure.repository.ParentProfileRepository;
 import com.shadiwaley.server.preferences.infrastructure.entity.UserPreferences;
@@ -17,7 +33,12 @@ import com.shadiwaley.server.profile.dto.response.ProfileCardResponse;
 import com.shadiwaley.server.profile.dto.response.ProfileDetailResponse;
 import com.shadiwaley.server.profile.infrastructure.entity.UserProfile;
 import com.shadiwaley.server.profile.infrastructure.repository.UserProfileRepository;
+import com.shadiwaley.server.proposal.infrastructure.entity.Proposal;
+import com.shadiwaley.server.proposal.infrastructure.repository.ProposalRepository;
+import com.shadiwaley.server.rishta.infrastructure.entity.RishtaRequest;
 import com.shadiwaley.server.rishta.infrastructure.repository.RishtaRequestRepository;
+import com.shadiwaley.server.safety.application.service.UserSafetyService;
+import com.shadiwaley.server.safety.infrastructure.entity.UserBlock;
 import com.shadiwaley.server.security.AuthUser;
 import com.shadiwaley.server.subscription.application.service.SubscriptionService;
 import com.shadiwaley.server.subscription.domain.SubscriptionFeature;
@@ -35,6 +56,8 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -54,7 +77,27 @@ public class ProfileBrowseService {
     private final SubscriptionService subscriptionService;
 
     private final RishtaRequestRepository rishtaRequestRepository;
+    private final ProposalRepository proposalRepository;
     private final SavedProfileRepository savedProfileRepository;
+    private final UserSafetyService userSafetyService;
+    private final MatchInterestPairRepository matchInterestPairRepository;
+    private final MutualInterestService mutualInterestService;
+    private final MediaService mediaService;
+    private ProfileAvailabilityService profileAvailabilityService;
+
+    @Autowired(required = false)
+    public void setProfileAvailabilityService(@Lazy ProfileAvailabilityService profileAvailabilityService) {
+        this.profileAvailabilityService = profileAvailabilityService;
+    }
+
+    private record RelationshipInfo(
+            String proposalStatus,
+            String relationshipStatus,
+            String relationshipStageLabel,
+            UUID activeProposalId,
+            UUID activeRishtaRequestId
+    ) {
+    }
 
     @Transactional(readOnly = true)
     public BrowseProfilesResponse browse(BrowseProfileFilterRequest filter) {
@@ -65,8 +108,8 @@ public class ProfileBrowseService {
         ParentProfile viewerParent = getViewerParent(viewerUserId);
         UserPreferences viewerPreferences = getViewerPreferences(viewerProfile.getId());
 
-        Map<UUID, String> proposalStatusMap =
-                getProposalStatusMap(viewerUserId);
+        Map<UUID, RelationshipInfo> relationshipMap =
+                getRelationshipMap(viewerUserId);
 
         Set<UUID> savedProfileIds =
                 getSavedProfileIds(viewerUserId);
@@ -86,6 +129,8 @@ public class ProfileBrowseService {
                 pageable
         );
 
+        Map<String, MatchInterestPair> pairMap = loadPairMap(viewerProfile.getId(), result.getContent());
+
         return BrowseProfilesResponse.builder()
                 .profiles(result.getContent()
                         .stream()
@@ -94,8 +139,9 @@ public class ProfileBrowseService {
                                 viewerParent,
                                 viewerPreferences,
                                 candidate,
-                                proposalStatusMap,
-                                savedProfileIds
+                                relationshipMap,
+                                savedProfileIds,
+                                pairMap.get(CanonicalPairKey.pairKey(viewerProfile.getId(), candidate.getId()))
                         )).toList())
                 .page(result.getNumber())
                 .size(result.getSize())
@@ -105,14 +151,9 @@ public class ProfileBrowseService {
                 .build();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public ProfileDetailResponse getProfileDetail(UUID profileId) {
         UUID viewerUserId = AuthUser.getCurrentUserId();
-
-        subscriptionService.validateFeatureAccess(
-                viewerUserId,
-                SubscriptionFeature.PROFILE_VIEW
-        );
 
         UserAccount viewerAccount = getViewerAccount(viewerUserId);
         UserProfile viewerProfile = getViewerProfile(viewerUserId);
@@ -134,6 +175,29 @@ public class ProfileBrowseService {
             throw new IllegalArgumentException("This profile is not available for your account type");
         }
 
+        if (userSafetyService.isBlockedBetween(viewerUserId, candidate.getUserAccount().getId())) {
+            throw new LifecycleConflictException("RELATIONSHIP_BLOCKED", "This profile is unavailable due to a safety block");
+        }
+
+        RelationshipInfo rel = getRelationshipMap(viewerUserId).get(candidate.getId());
+        if (profileAvailabilityService != null
+                && !profileAvailabilityService.isProfileAvailable(candidate.getId())
+                && (rel == null || !"ACCEPTED".equalsIgnoreCase(rel.proposalStatus()))) {
+            throw new LifecycleConflictException(
+                    "PROFILE_UNAVAILABLE",
+                    "This profile is currently not available for matchmaking."
+            );
+        }
+        CustomerMutualInterestResponse mutualInterest = mutualInterestService.getCustomerPairSummary(candidate.getId());
+        boolean hasExistingRelationship = rel != null
+                || (mutualInterest != null && mutualInterest.getPairId() != null);
+        if (!hasExistingRelationship) {
+            subscriptionService.validateFeatureAccess(
+                    viewerUserId,
+                    SubscriptionFeature.PROFILE_VIEW
+            );
+        }
+
         ParentProfile candidateParent = getViewerParent(candidate.getUserAccount().getId());
 
         MatchBreakdownResponse match = matchScoreService.calculate(
@@ -144,7 +208,12 @@ public class ProfileBrowseService {
                 candidateParent
         );
 
-        subscriptionService.incrementProfileViewUsage(viewerUserId);
+        if (!hasExistingRelationship) {
+            subscriptionService.incrementProfileViewUsage(viewerUserId);
+        }
+
+        boolean saved = getSavedProfileIds(viewerUserId).contains(candidate.getId());
+        List<AuthorizedPhotoResponse> authorizedPhotos = mediaService.getAuthorizedCandidatePhotos(viewerUserId, candidate.getId());
 
         return ProfileDetailResponse.builder()
                 .profileId(candidate.getId())
@@ -177,7 +246,7 @@ public class ProfileBrowseService {
                 .complexion(candidate.getComplexion())
                 .bodyType(candidate.getBodyType())
                 .motherTongue(candidate.getMotherTongue())
-                .languagesKnown(candidate.getLanguagesKnown())
+                .languagesKnown(candidate.getLanguagesKnown() != null ? new LinkedHashSet<>(candidate.getLanguagesKnown()) : Set.of())
                 .diet(candidate.getDiet())
                 .smoker(candidate.getSmoker())
                 .drinker(candidate.getDrinker())
@@ -187,7 +256,15 @@ public class ProfileBrowseService {
                 .familyValues(candidate.getFamilyValues())
                 .brothersCount(candidate.getBrothersCount())
                 .sistersCount(candidate.getSistersCount())
-                .interests(candidate.getInterests())
+                .interests(candidate.getInterests() != null ? new LinkedHashSet<>(candidate.getInterests()) : Set.of())
+                .saved(saved)
+                .proposalStatus(rel != null ? rel.proposalStatus() : null)
+                .relationshipStatus(rel != null ? rel.relationshipStatus() : null)
+                .relationshipStageLabel(rel != null ? rel.relationshipStageLabel() : null)
+                .activeProposalId(rel != null ? rel.activeProposalId() : null)
+                .activeRishtaRequestId(rel != null ? rel.activeRishtaRequestId() : null)
+                .mutualInterest(mutualInterest)
+                .authorizedPhotos(authorizedPhotos)
                 .build();
     }
 
@@ -204,6 +281,27 @@ public class ProfileBrowseService {
             predicate = cb.and(predicate, cb.equal(root.get("profileStatus"), ProfileStatus.LIVE));
             predicate = cb.and(predicate, cb.equal(accountJoin.get("side"), requiredSide));
             predicate = cb.and(predicate, cb.notEqual(accountJoin.get("id"), viewerUserId));
+            predicate = cb.and(predicate, cb.or(
+                    cb.isNull(accountJoin.get("accountStatus")),
+                    cb.equal(cb.upper(accountJoin.get("accountStatus")), "ACTIVE")
+            ));
+            predicate = cb.and(predicate, ProfileAvailabilitySpecifications.notLocked().toPredicate(root, query, cb));
+
+            Subquery<UUID> blockOutSubquery = query.subquery(UUID.class);
+            Root<UserBlock> blockOutRoot = blockOutSubquery.from(UserBlock.class);
+            blockOutSubquery.select(blockOutRoot.get("id")).where(
+                    cb.equal(blockOutRoot.get("blockerUser").get("id"), viewerUserId),
+                    cb.equal(blockOutRoot.get("blockedUser").get("id"), accountJoin.get("id"))
+            );
+            predicate = cb.and(predicate, cb.not(cb.exists(blockOutSubquery)));
+
+            Subquery<UUID> blockInSubquery = query.subquery(UUID.class);
+            Root<UserBlock> blockInRoot = blockInSubquery.from(UserBlock.class);
+            blockInSubquery.select(blockInRoot.get("id")).where(
+                    cb.equal(blockInRoot.get("blockerUser").get("id"), accountJoin.get("id")),
+                    cb.equal(blockInRoot.get("blockedUser").get("id"), viewerUserId)
+            );
+            predicate = cb.and(predicate, cb.not(cb.exists(blockInSubquery)));
 
             if (filter.getMinAge() != null) {
                 predicate = cb.and(predicate, cb.greaterThanOrEqualTo(root.get("candidateAge"), filter.getMinAge()));
@@ -304,8 +402,9 @@ public class ProfileBrowseService {
             ParentProfile viewerParent,
             UserPreferences viewerPreferences,
             UserProfile candidate,
-            Map<UUID, String> proposalStatusMap,
-            Set<UUID> savedProfileIds
+            Map<UUID, RelationshipInfo> relationshipMap,
+            Set<UUID> savedProfileIds,
+            MatchInterestPair pair
     ){
         ParentProfile candidateParent = getViewerParent(candidate.getUserAccount().getId());
 
@@ -315,6 +414,13 @@ public class ProfileBrowseService {
                 viewerPreferences,
                 candidate,
                 candidateParent
+        );
+
+        RelationshipInfo rel = relationshipMap.get(candidate.getId());
+        UUID primaryAuthPhotoId = resolveAuthorizedPrimaryPhotoId(
+                viewerProfile.getUserAccount().getId(),
+                viewerProfile.getId(),
+                candidate.getId()
         );
 
         return ProfileCardResponse.builder()
@@ -336,21 +442,52 @@ public class ProfileBrowseService {
                 .professionType(candidate.getProfessionType())
                 .professionTitle(candidate.getProfessionTitle())
                 .familyType(candidate.getFamilyType())
-                .proposalStatus(proposalStatusMap.get(candidate.getId()))
+                .proposalStatus(rel != null ? rel.proposalStatus() : null)
+                .relationshipStatus(rel != null ? rel.relationshipStatus() : null)
+                .relationshipStageLabel(rel != null ? rel.relationshipStageLabel() : null)
+                .activeProposalId(rel != null ? rel.activeProposalId() : null)
+                .activeRishtaRequestId(rel != null ? rel.activeRishtaRequestId() : null)
                 .houseType(candidate.getHouseType())
                 .mehrOffered(candidate.getMehrOffered())
                 .mehrMinimumExpected(candidate.getMehrMinimumExpected())
                 .expectationsText(candidate.getExpectationsText())
                 .saved(savedProfileIds.contains(candidate.getId()))
                 .hasApprovedPhoto(hasApprovedProfilePhoto(candidate.getId()))
+                .primaryAuthorizedPhotoId(primaryAuthPhotoId)
+                .mutualState(pair != null && pair.getMutualState() != null ? pair.getMutualState().name() : null)
+                .mutualStateLabel(pair != null && pair.getMutualState() != null ? MutualInterestService.toCustomerLabel(pair.getMutualState()) : null)
                 .match(match)
                 .build();
+    }
+
+    private UUID resolveAuthorizedPrimaryPhotoId(UUID viewerUserId, UUID viewerProfileId, UUID candidateProfileId) {
+        return mediaFileRepository
+                .findTopByUserProfileIdAndMediaTypeAndPrimaryTrueAndDeletedFalseOrderByCreatedAtDesc(
+                        candidateProfileId,
+                        MediaType.PROFILE_PHOTO
+                )
+                .filter(media -> mediaService.isMediaAuthorizedForViewer(viewerUserId, viewerProfileId, media))
+                .map(MediaFile::getId)
+                .orElse(null);
+    }
+
+    private Map<String, MatchInterestPair> loadPairMap(UUID viewerProfileId, List<UserProfile> candidates) {
+        if (candidates == null || candidates.isEmpty()) {
+            return Map.of();
+        }
+        List<String> keys = candidates.stream()
+                .map(c -> CanonicalPairKey.pairKey(viewerProfileId, c.getId()))
+                .toList();
+        return mutualInterestService.findPairsByKeys(keys);
     }
 
     private boolean hasApprovedProfilePhoto(UUID profileId) {
         return mediaFileRepository
                 .findByUserProfileIdAndMediaTypeAndPrimaryTrueAndDeletedFalse(profileId, MediaType.PROFILE_PHOTO)
                 .filter(media -> media.getReviewStatus() == MediaReviewStatus.APPROVED)
+                .filter(media -> media.getWhatsappConsent() != WhatsappConsent.NEVER
+                        && media.getVisibility() != MediaVisibility.PRIVATE
+                        && media.getVisibility() != MediaVisibility.INTERNAL_ONLY)
                 .isPresent();
     }
 
@@ -396,16 +533,60 @@ public class ProfileBrowseService {
         return response.getProfiles();
     }
 
-    private Map<UUID, String> getProposalStatusMap(UUID currentUserId) {
+    private Map<UUID, RelationshipInfo> getRelationshipMap(UUID currentUserId) {
+        Map<UUID, RelationshipInfo> result = new HashMap<>();
 
-        return rishtaRequestRepository
-                .findBySenderUserId(currentUserId)
-                .stream()
-                .collect(Collectors.toMap(
-                        request -> request.getReceiverProfile().getId(),
-                        request -> request.getStatus().name(),
-                        (a, b) -> a
-                ));
+        List<RishtaRequest> sent = rishtaRequestRepository.findBySenderUserIdOrderByCreatedAtDesc(currentUserId);
+        for (RishtaRequest rr : sent) {
+            if (rr.getReceiverProfile() == null) continue;
+            String status = rr.getStatus().name();
+            result.putIfAbsent(
+                    rr.getReceiverProfile().getId(),
+                    new RelationshipInfo(
+                            status,
+                            status,
+                            CustomerProposalService.toCustomerStageLabel(status),
+                            null,
+                            rr.getId()
+                    )
+            );
+        }
+
+        List<RishtaRequest> received = rishtaRequestRepository.findByReceiverUserIdOrderByCreatedAtDesc(currentUserId);
+        for (RishtaRequest rr : received) {
+            if (rr.getSenderProfile() == null) continue;
+            String status = rr.getStatus().name();
+            result.putIfAbsent(
+                    rr.getSenderProfile().getId(),
+                    new RelationshipInfo(
+                            status,
+                            status,
+                            CustomerProposalService.toCustomerStageLabel(status),
+                            null,
+                            rr.getId()
+                    )
+            );
+        }
+
+        List<Proposal> proposals = proposalRepository.findAllForUserWithDetails(currentUserId);
+        for (Proposal p : proposals) {
+            boolean sentByViewer = p.getFromProfile().getUserAccount().getId().equals(currentUserId);
+            UUID otherProfileId = sentByViewer ? p.getToProfile().getId() : p.getFromProfile().getId();
+            String mappedCustomerStatus = CustomerProposalService.mapProposalToCustomerStatus(p.getStatus()).name();
+            String exactStatus = p.getStatus().name();
+            result.put(
+                    otherProfileId,
+                    new RelationshipInfo(
+                            mappedCustomerStatus,
+                            exactStatus,
+                            CustomerProposalService.toCustomerStageLabel(exactStatus),
+                            p.getId(),
+                            p.getRishtaRequest() != null ? p.getRishtaRequest().getId() : null
+                    )
+            );
+        }
+
+        return result;
     }
 
     private Set<UUID> getSavedProfileIds(UUID userId) {
@@ -428,19 +609,27 @@ public class ProfileBrowseService {
         UserProfile candidate = userProfileRepository.findById(profileId)
                 .orElseThrow(() -> new EntityNotFoundException("Profile not found"));
 
-        Map<UUID, String> proposalStatusMap =
-                getProposalStatusMap(viewerUserId);
+        if (userSafetyService.isBlockedBetween(viewerUserId, candidate.getUserAccount().getId())) {
+            throw new LifecycleConflictException("RELATIONSHIP_BLOCKED", "Profile is unavailable due to a safety block");
+        }
+
+        Map<UUID, RelationshipInfo> relationshipMap =
+                getRelationshipMap(viewerUserId);
 
         Set<UUID> savedProfileIds =
                 getSavedProfileIds(viewerUserId);
+
+        MatchInterestPair pair = loadPairMap(viewerProfile.getId(), List.of(candidate))
+                .get(CanonicalPairKey.pairKey(viewerProfile.getId(), candidate.getId()));
 
         return toCard(
                 viewerProfile,
                 viewerParent,
                 viewerPreferences,
                 candidate,
-                proposalStatusMap,
-                savedProfileIds
+                relationshipMap,
+                savedProfileIds,
+                pair
         );
     }
 }

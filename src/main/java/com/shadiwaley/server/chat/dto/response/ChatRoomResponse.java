@@ -21,6 +21,10 @@ public class ChatRoomResponse {
 
     private ChatRoomStatus status;
 
+    private boolean chatFrozen;
+
+    private String frozenNotice;
+
     private String chatMode;
 
     private Boolean boyHasCrmSupport;

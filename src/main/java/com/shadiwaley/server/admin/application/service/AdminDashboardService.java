@@ -22,7 +22,10 @@ import com.shadiwaley.server.profile.domain.ProfileStatus;
 import com.shadiwaley.server.profile.infrastructure.entity.UserProfile;
 import com.shadiwaley.server.profile.infrastructure.repository.UserProfileRepository;
 import com.shadiwaley.server.revenue.application.service.RevenueService;
+import com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService;
 import com.shadiwaley.server.revenue.dto.response.SubscriptionResponse;
+import com.shadiwaley.server.revenue.infrastructure.entity.FamilySubscription;
+import com.shadiwaley.server.revenue.infrastructure.repository.FamilySubscriptionRepository;
 import com.shadiwaley.server.rishta.domain.RishtaRequestStatus;
 import com.shadiwaley.server.rishta.infrastructure.repository.RishtaRequestRepository;
 import com.shadiwaley.server.security.AuthUser;
@@ -33,6 +36,7 @@ import jakarta.persistence.criteria.Join;
 import jakarta.persistence.criteria.JoinType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -46,9 +50,12 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -66,6 +73,7 @@ public class AdminDashboardService {
     private final CrmFollowUpRepository crmFollowUpRepository;
     private final UserPreferencesRepository userPreferencesRepository;
     private final RevenueService revenueService;
+    private final FamilySubscriptionRepository familySubscriptionRepository;
 
 
     @Transactional(readOnly = true)
@@ -120,7 +128,7 @@ public class AdminDashboardService {
         Pageable pageable = PageRequest.of(
                 Math.max(page, 0),
                 Math.min(Math.max(size, 1), 50),
-                Sort.by(Sort.Direction.DESC, "createdAt")
+                Sort.by(Sort.Direction.DESC, "createdAt", "id")
         );
 
         Page<UserProfile> result = userProfileRepository.findAll(
@@ -134,7 +142,46 @@ public class AdminDashboardService {
                 pageable
         );
 
-        return result.map(this::toFamilyListResponse);
+        if (result.isEmpty()) {
+            return new PageImpl<>(List.of(), pageable, result.getTotalElements());
+        }
+        List<UUID> userIds = result.stream().map(profile -> profile.getUserAccount().getId()).toList();
+        Map<UUID, UserAccount> accounts = userAccountRepository.findAllById(userIds).stream()
+                .collect(Collectors.toMap(UserAccount::getId, Function.identity()));
+        Map<UUID, ParentProfile> parents = parentProfileRepository.findByUserAccountIdIn(userIds).stream()
+                .collect(Collectors.toMap(parent -> parent.getUserAccount().getId(), Function.identity()));
+        List<UUID> profileIds = result.stream().map(UserProfile::getId).toList();
+        Map<UUID, UserPreferences> preferences = userPreferencesRepository.findByUserProfileIdIn(profileIds).stream()
+                .collect(Collectors.toMap(preference -> preference.getUserProfile().getId(), Function.identity()));
+        Map<UUID, CrmCase> cases = crmCaseRepository.findLatestByUserIds(userIds).stream()
+                .collect(Collectors.toMap(crmCase -> crmCase.getUserAccount().getId(), Function.identity()));
+        List<UUID> employeeIds = cases.values().stream()
+                .filter(crmCase -> crmCase.getAssignedEmployee() != null)
+                .map(crmCase -> crmCase.getAssignedEmployee().getId()).distinct().toList();
+        Map<UUID, EmployeeAccount> employees = employeeAccountRepository.findAllById(employeeIds).stream()
+                .collect(Collectors.toMap(EmployeeAccount::getId, Function.identity()));
+        List<UUID> billingUserIds = userIds.stream().filter(userId -> canViewFamilyBilling(currentEmployee, cases.get(userId)))
+                .toList();
+        Instant now = Instant.now();
+        Map<UUID, FamilySubscription> subscriptions = billingUserIds.isEmpty() ? Map.of()
+                : familySubscriptionRepository.findByUserAccountIdInAndCurrentSubscriptionTrueOrderByCreatedAtDesc(billingUserIds)
+                .stream().filter(subscription -> SubscriptionEntitlementService.isEffective(subscription, now))
+                .collect(Collectors.toMap(subscription -> subscription.getUserAccount().getId(), Function.identity(),
+                        (newest, older) -> newest));
+        return result.map(profile -> {
+            UUID userId = profile.getUserAccount().getId();
+            CrmCase crmCase = cases.get(userId);
+            EmployeeAccount employee = crmCase == null || crmCase.getAssignedEmployee() == null ? null
+                    : employees.get(crmCase.getAssignedEmployee().getId());
+            return toFamilyListResponse(profile, accounts.get(userId), parents.get(userId),
+                    preferences.get(profile.getId()), crmCase, employee, subscriptions.get(userId));
+        });
+    }
+
+    private boolean canViewFamilyBilling(EmployeeAccount employee, CrmCase crmCase) {
+        return employee != null && (employee.getRole() == EmployeeRole.ADMIN || employee.getRole() == EmployeeRole.SUPER_ADMIN
+                || employee.getRole() == EmployeeRole.CRM_AGENT && crmCase != null && crmCase.getAssignedEmployee() != null
+                && employee.getId().equals(crmCase.getAssignedEmployee().getId()));
     }
 
     private Specification<UserProfile> familySpecification(
@@ -192,12 +239,25 @@ public class AdminDashboardService {
             if (currentEmployee != null && currentEmployee.getRole() == EmployeeRole.CRM_AGENT) {
                 var crmCaseSubquery = query.subquery(UUID.class);
                 var crmCaseRoot = crmCaseSubquery.from(CrmCase.class);
+                var newerCase = crmCaseSubquery.subquery(UUID.class);
+                var newer = newerCase.from(CrmCase.class);
+                newerCase.select(newer.get("id")).where(
+                        cb.equal(newer.get("userAccount").get("id"), crmCaseRoot.get("userAccount").get("id")),
+                        cb.or(
+                                cb.greaterThan(newer.<Instant>get("updatedAt"), crmCaseRoot.<Instant>get("updatedAt")),
+                                cb.and(
+                                        cb.equal(newer.get("updatedAt"), crmCaseRoot.get("updatedAt")),
+                                        cb.greaterThan(newer.<UUID>get("id"), crmCaseRoot.<UUID>get("id"))
+                                )
+                        )
+                );
 
                 crmCaseSubquery.select(crmCaseRoot.get("userAccount").get("id"));
                 crmCaseSubquery.where(
                         cb.and(
                                 cb.equal(crmCaseRoot.get("userAccount").get("id"), accountJoin.get("id")),
-                                cb.equal(crmCaseRoot.get("assignedEmployee").get("id"), currentEmployee.getId())
+                                cb.equal(crmCaseRoot.get("assignedEmployee").get("id"), currentEmployee.getId()),
+                                cb.not(cb.exists(newerCase))
                         )
                 );
 
@@ -240,6 +300,9 @@ public class AdminDashboardService {
                 .userId(account.getId())
                 .profileId(profile.getId())
                 .displayId(profile.getDisplayId())
+                .businessId(profile.getDisplayId())
+                .crmCaseId(crmCase != null ? crmCase.getId() : null)
+                .crmCaseBusinessId(crmCase != null ? crmCase.getBusinessId() : null)
 
                 .phone(account.getPhone())
                 .side(account.getSide())
@@ -316,6 +379,7 @@ public class AdminDashboardService {
                 .assignedEmployeeName(assignedEmployee != null ? assignedEmployee.getFullName() : "Unassigned")
 
                 .subscriptionId(subscription != null ? subscription.getSubscriptionId() : null)
+                .subscriptionBusinessId(subscription != null ? subscription.getBusinessId() : null)
                 .planCode(subscription != null ? subscription.getPlanCode() : null)
                 .planName(subscription != null ? subscription.getPlanName() : "No Active Plan")
                 .planAmount(subscription != null ? subscription.getAmount() : BigDecimal.ZERO)
@@ -357,27 +421,10 @@ public class AdminDashboardService {
     }
 
 
-    private CrmFamilyListResponse toFamilyListResponse(UserProfile profile) {
-        UserAccount account = profile.getUserAccount();
-
-        ParentProfile parent = parentProfileRepository.findByUserAccountId(account.getId())
-                .orElse(null);
-
-        UserPreferences preferences =
-                userPreferencesRepository.findByUserProfileId(profile.getId())
-                        .orElse(null);
-
-        CrmCase crmCase = crmCaseRepository
-                .findTopByUserAccountIdOrderByUpdatedAtDesc(account.getId())
-                .orElse(null);
-
-        EmployeeAccount assignedEmployee = crmCase != null
-                ? crmCase.getAssignedEmployee()
-                : null;
-
-        SubscriptionResponse subscription =
-                getCurrentSubscriptionOrNull(account.getId());
-
+    private CrmFamilyListResponse toFamilyListResponse(
+            UserProfile profile, UserAccount account, ParentProfile parent, UserPreferences preferences,
+            CrmCase crmCase, EmployeeAccount assignedEmployee, FamilySubscription subscription
+    ) {
         String planType;
         String planDisplayName;
 
@@ -394,6 +441,9 @@ public class AdminDashboardService {
                 .userId(account.getId())
                 .profileId(profile.getId())
                 .displayId(profile.getDisplayId())
+                .businessId(profile.getDisplayId())
+                .crmCaseId(crmCase != null ? crmCase.getId() : null)
+                .crmCaseBusinessId(crmCase != null ? crmCase.getBusinessId() : null)
 
                 .phone(account.getPhone())
                 .side(account.getSide())
@@ -449,7 +499,8 @@ public class AdminDashboardService {
                 .assignedEmployeeId(assignedEmployee != null ? assignedEmployee.getId() : null)
                 .assignedEmployeeName(assignedEmployee != null ? assignedEmployee.getFullName() : "Unassigned")
 
-                .subscriptionId(subscription != null ? subscription.getSubscriptionId() : null)
+                .subscriptionId(subscription != null ? subscription.getId() : null)
+                .subscriptionBusinessId(subscription != null ? subscription.getBusinessId() : null)
                 .planCode(subscription != null ? subscription.getPlanCode() : null)
                 .planName(subscription != null ? subscription.getPlanName() : "No Active Plan")
                 .planAmount(subscription != null ? subscription.getAmount() : BigDecimal.ZERO)
@@ -519,7 +570,7 @@ public class AdminDashboardService {
                         )
 
                         .scheduledFollowUps(
-                                crmFollowUpRepository.countByAssignedEmployeeIdAndStatus(
+                                crmFollowUpRepository.countByCrmCaseAssignedEmployeeIdAndStatus(
                                         employee.getId(),
                                         CrmFollowUpStatus.SCHEDULED
                                 )
@@ -560,9 +611,11 @@ public class AdminDashboardService {
 
         Instant tomorrow = now.plusSeconds(86400);
 
-        return crmFollowUpRepository.findByStatusAndScheduledAtBeforeOrderByScheduledAtAsc(
+        return crmFollowUpRepository.findActiveFollowUpsBefore(
+                        null,
                         CrmFollowUpStatus.SCHEDULED,
-                        tomorrow
+                        tomorrow,
+                        PageRequest.of(0, 100)
                 )
                 .stream()
                 .map(this::toTodayFollowUpResponse)

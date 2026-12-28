@@ -22,6 +22,8 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 @Service
 @RequiredArgsConstructor
@@ -60,6 +62,7 @@ public class EmployeeService {
         employee.setRole(request.getRole());
         employee.setStatus(EmployeeStatus.ACTIVE);
         employee.setAssignedDistrict(request.getAssignedDistrict());
+        employee.setAssignedLanguages(normalizeLanguages(request.getAssignedLanguages()));
         employee.setBaseSalary(request.getBaseSalary());
         employee.setIncentivePerDispatch(defaultIfNull(request.getIncentivePerDispatch(), 500));
         employee.setIncentivePerEngagement(defaultIfNull(request.getIncentivePerEngagement(), 2000));
@@ -83,6 +86,7 @@ public class EmployeeService {
 
         return CreateEmployeeResponse.builder()
                 .employeeId(saved.getId())
+                .businessId(saved.getBusinessId())
                 .fullName(saved.getFullName())
                 .email(saved.getEmail())
                 .role(saved.getRole())
@@ -91,10 +95,25 @@ public class EmployeeService {
     }
 
     public List<EmployeeResponse> getEmployees() {
+        boolean opsManagerOnly = isOpsManagerOnlyCaller();
         return employeeAccountRepository.findByDeletedAtIsNullOrderByCreatedAtDesc()
                 .stream()
-                .map(employeeMapper::toResponse)
+                .map(employee -> opsManagerOnly
+                        ? employeeMapper.toDirectoryResponse(employee)
+                        : employeeMapper.toResponse(employee))
                 .toList();
+    }
+
+    private boolean isOpsManagerOnlyCaller() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || auth.getAuthorities() == null) {
+            return false;
+        }
+        boolean hasOps = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_OPS_MANAGER".equals(a.getAuthority()));
+        boolean hasAdmin = auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()) || "ROLE_ADMIN".equals(a.getAuthority()));
+        return hasOps && !hasAdmin;
     }
 
     @Transactional
@@ -118,6 +137,7 @@ public class EmployeeService {
         employee.setRole(request.getRole());
         employee.setStatus(request.getStatus());
         employee.setAssignedDistrict(request.getAssignedDistrict());
+        employee.setAssignedLanguages(normalizeLanguages(request.getAssignedLanguages()));
         employee.setBaseSalary(request.getBaseSalary());
         employee.setIncentivePerDispatch(defaultIfNull(request.getIncentivePerDispatch(), 500));
         employee.setIncentivePerEngagement(defaultIfNull(request.getIncentivePerEngagement(), 2000));
@@ -222,6 +242,10 @@ public class EmployeeService {
 
     private Integer defaultIfNull(Integer value, Integer defaultValue) {
         return value == null ? defaultValue : value;
+    }
+
+    private String normalizeLanguages(String value) {
+        return com.shadiwaley.server.crm.application.service.CrmCaseHandoffService.normalizeLanguagesCsv(value);
     }
 
     private String generateTemporaryPassword() {

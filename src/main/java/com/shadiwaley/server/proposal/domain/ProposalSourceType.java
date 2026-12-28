@@ -4,5 +4,6 @@ public enum ProposalSourceType {
     FIND_MATCHES,
     ASSISTED_DISPATCH,
     MANUAL,
-    CRM_CASE
+    CRM_CASE,
+    CUSTOMER_RISHTA
 }

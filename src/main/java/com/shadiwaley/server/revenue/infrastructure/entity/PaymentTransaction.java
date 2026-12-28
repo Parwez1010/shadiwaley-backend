@@ -1,5 +1,6 @@
 package com.shadiwaley.server.revenue.infrastructure.entity;
 
+import com.shadiwaley.server.common.businessid.BusinessIdGeneratorService;
 import com.shadiwaley.server.employee.infrastructure.entity.EmployeeAccount;
 import com.shadiwaley.server.profile.infrastructure.entity.UserProfile;
 import com.shadiwaley.server.revenue.domain.PaymentMode;
@@ -21,6 +22,9 @@ public class PaymentTransaction {
 
     @Id
     private UUID id;
+
+    @Column(name = "business_id", length = 32, unique = true, nullable = false, updatable = false)
+    private String businessId;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "subscription_id", nullable = false)
@@ -115,6 +119,11 @@ public class PaymentTransaction {
         if (id == null) id = UUID.randomUUID();
         if (currency == null) currency = "INR";
         if (amount == null) amount = BigDecimal.ZERO;
+        if (businessId == null || businessId.isBlank()) {
+            businessId = BusinessIdGeneratorService.getInstance() != null
+                    ? BusinessIdGeneratorService.getInstance().nextPaymentId()
+                    : BusinessIdGeneratorService.fallbackId(BusinessIdGeneratorService.EntityPrefix.PAYMENT);
+        }
         createdAt = now;
         updatedAt = now;
     }

@@ -17,6 +17,10 @@ import java.util.UUID;
 
 public interface PaymentTransactionRepository extends JpaRepository<PaymentTransaction, UUID> {
 
+    Optional<PaymentTransaction> findByBusinessId(String businessId);
+
+    Optional<PaymentTransaction> findByBusinessIdIgnoreCase(String businessId);
+
     Page<PaymentTransaction> findByUserAccountIdOrderByCreatedAtDesc(UUID userId, Pageable pageable);
 
     Page<PaymentTransaction> findByUserAccountIdAndPaymentStatusOrderByCreatedAtDesc(

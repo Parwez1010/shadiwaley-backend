@@ -13,6 +13,8 @@ import java.util.UUID;
 public class CrmFollowUpResponse {
 
     private UUID followUpId;
+    private String businessId;
+    private String followUpBusinessId;
     private UUID assignedEmployeeId;
     private String assignedEmployeeName;
     private Instant scheduledAt;

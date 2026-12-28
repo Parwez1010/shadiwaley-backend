@@ -358,6 +358,7 @@ public class RevenueService {
 
         return SubscriptionResponse.builder()
                 .subscriptionId(subscription.getId())
+                .businessId(subscription.getBusinessId())
                 .userId(subscription.getUserAccount().getId())
                 .profileId(subscription.getUserProfile().getId())
                 .planCode(subscription.getPlanCode())
@@ -416,8 +417,13 @@ public class RevenueService {
 
         return PaymentHistoryItemResponse.builder()
                 .paymentId(payment.getId())
+                .businessId(payment.getBusinessId())
+                .paymentBusinessId(payment.getBusinessId())
                 .subscriptionId(
-                        payment.getSubscription().getId()
+                        payment.getSubscription() != null ? payment.getSubscription().getId() : null
+                )
+                .subscriptionBusinessId(
+                        payment.getSubscription() != null ? payment.getSubscription().getBusinessId() : null
                 )
                 .planCode(payment.getPlanCode())
                 .planName(payment.getPlanName())

@@ -46,4 +46,13 @@ public class ProfileCardResponse {
     private boolean saved;
 
     private String proposalStatus;
+    private String relationshipStatus;
+    private String relationshipStageLabel;
+    private UUID activeProposalId;
+    private UUID activeRishtaRequestId;
+
+    // Phase 2: Lightweight mutual-interest & Parda photo lock metadata
+    private String mutualState;
+    private String mutualStateLabel;
+    private UUID primaryAuthorizedPhotoId;
 }

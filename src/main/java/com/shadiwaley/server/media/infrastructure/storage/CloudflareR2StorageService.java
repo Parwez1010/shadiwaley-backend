@@ -3,8 +3,12 @@ package com.shadiwaley.server.media.infrastructure.storage;
 import com.shadiwaley.server.media.application.storage.FileStorageService;
 import com.shadiwaley.server.media.application.storage.StoredFile;
 import jakarta.annotation.PostConstruct;
+import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 import software.amazon.awssdk.core.ResponseBytes;
@@ -20,9 +24,11 @@ import java.util.UUID;
 @ConditionalOnProperty(name = "app.storage.provider", havingValue = "r2")
 public class CloudflareR2StorageService implements FileStorageService {
 
+    private static final Logger log = LoggerFactory.getLogger(CloudflareR2StorageService.class);
+
     @PostConstruct
     public void init() {
-        System.out.println("ACTIVE STORAGE PROVIDER: CLOUDFLARE R2");
+        System.out.println("ACTIVE STORAGE PROVIDER: CLOUDFLARE R2 (bucket=" + properties.getBucketName() + ")");
     }
 
     private final S3Client r2S3Client;
@@ -30,6 +36,10 @@ public class CloudflareR2StorageService implements FileStorageService {
 
     @Override
     public StoredFile store(MultipartFile file, String folder) {
+        if (file == null || file.isEmpty()) {
+            throw new IllegalArgumentException("Cannot store an empty or null file");
+        }
+
         try {
             String originalFileName = sanitizeFileName(file.getOriginalFilename());
             String extension = extractExtension(originalFileName);
@@ -60,12 +70,17 @@ public class CloudflareR2StorageService implements FileStorageService {
             );
 
         } catch (Exception ex) {
+            log.error("Cloudflare R2 upload failed for folder [{}]: {}", folder, ex.getMessage());
             throw new IllegalArgumentException("File upload failed. Please try again.");
         }
     }
 
     @Override
     public byte[] load(String storageKey) {
+        if (storageKey == null || storageKey.isBlank()) {
+            throw new IllegalArgumentException("Storage key must not be blank");
+        }
+
         try {
             GetObjectRequest request = GetObjectRequest.builder()
                     .bucket(properties.getBucketName())
@@ -78,9 +93,22 @@ public class CloudflareR2StorageService implements FileStorageService {
             return response.asByteArray();
 
         } catch (NoSuchKeyException ex) {
-            throw new IllegalArgumentException("File not found");
+            log.warn("Cloudflare R2 object not found in bucket [{}] with key [{}]", properties.getBucketName(), storageKey);
+            throw new EntityNotFoundException("Media file not found in cloud storage: " + storageKey);
+        } catch (S3Exception ex) {
+            log.error("Cloudflare R2 S3 error while reading key [{}] from bucket [{}]: status={}, code={}, message={}",
+                    storageKey, properties.getBucketName(), ex.statusCode(),
+                    ex.awsErrorDetails() != null ? ex.awsErrorDetails().errorCode() : "UNKNOWN",
+                    ex.getMessage());
+            if (ex.statusCode() == 404) {
+                throw new EntityNotFoundException("Media file not found in cloud storage: " + storageKey);
+            } else if (ex.statusCode() == 403) {
+                throw new AccessDeniedException("Access denied to cloud storage object: " + storageKey);
+            }
+            throw new RuntimeException("Cloud storage service error while retrieving file", ex);
         } catch (Exception ex) {
-            throw new IllegalArgumentException("Unable to read file");
+            log.error("Unexpected error retrieving object [{}] from R2: {}", storageKey, ex.getMessage());
+            throw new RuntimeException("Unable to read file from cloud storage", ex);
         }
     }
 

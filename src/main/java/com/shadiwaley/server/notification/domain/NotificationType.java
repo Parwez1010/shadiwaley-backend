@@ -30,4 +30,6 @@ public enum NotificationType {
     SYSTEM_MESSAGE,
 
     RISHTA_CANCELLED,
+    RELATIONSHIP_UPDATE,
+    CONFIRMATION_REQUIRED,
 }

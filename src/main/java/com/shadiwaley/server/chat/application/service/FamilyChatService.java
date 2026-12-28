@@ -3,6 +3,8 @@ package com.shadiwaley.server.chat.application.service;
 import com.shadiwaley.server.audit.application.service.AuditLogService;
 import com.shadiwaley.server.audit.domain.AuditAction;
 import com.shadiwaley.server.audit.domain.AuditEntityType;
+import com.shadiwaley.server.availability.application.service.ProfileAvailabilityService;
+import com.shadiwaley.server.common.exception.LifecycleConflictException;
 import com.shadiwaley.server.chat.domain.*;
 import com.shadiwaley.server.chat.dto.request.ReportChatMessageRequest;
 import com.shadiwaley.server.chat.dto.request.SendChatMessageRequest;
@@ -64,6 +66,24 @@ public class FamilyChatService {
     private final com.shadiwaley.server.revenue.application.service.SubscriptionEntitlementService entitlements;
     private final AdminChatMonitorEventPublisher adminChatMonitorEventPublisher;
     private final FileStorageService fileStorageService;
+
+    private ProfileAvailabilityService profileAvailabilityService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setProfileAvailabilityService(
+            @org.springframework.context.annotation.Lazy ProfileAvailabilityService profileAvailabilityService
+    ) {
+        this.profileAvailabilityService = profileAvailabilityService;
+    }
+
+    private void assertRoomNotFrozenByConfirmation(FamilyChatRoom room) {
+        if (profileAvailabilityService != null && profileAvailabilityService.isRoomFrozenByConfirmation(room)) {
+            throw new LifecycleConflictException(
+                    "CHAT_ROOM_ON_HOLD",
+                    "This conversation is currently on hold."
+            );
+        }
+    }
 
 
     @Transactional
@@ -182,6 +202,7 @@ public class FamilyChatService {
         return chatRoomRepository.findByBoyUserIdOrGirlUserIdOrderByUpdatedAtDesc(userId, userId)
                 .stream()
                 .filter(room -> room.getStatus() == ChatRoomStatus.ACTIVE)
+                .filter(room -> !userSafetyService.isBlockedBetween(room.getBoyUser().getId(), room.getGirlUser().getId()))
                 .map(room -> toRoomResponse(room, userId))
                 .toList();
     }
@@ -239,9 +260,6 @@ public class FamilyChatService {
 
     private ChatMessageResponse sendMessageInternal(UUID roomId, UUID senderUserId, SendChatMessageRequest request) {
 
-        validateRateLimit(senderUserId);
-        chatPresenceService.markOnline(senderUserId);
-
         FamilyChatRoom room = getAuthorizedRoom(roomId, senderUserId);
 
         if (room.isBlocked()) {
@@ -251,6 +269,11 @@ public class FamilyChatService {
         if (room.getStatus() != ChatRoomStatus.ACTIVE) {
             throw new IllegalArgumentException("This chat room is not active");
         }
+
+        assertRoomNotFrozenByConfirmation(room);
+
+        validateRateLimit(senderUserId);
+        chatPresenceService.markOnline(senderUserId);
 
         UserAccount sender = userAccountRepository.findById(senderUserId)
                 .orElseThrow(() -> new EntityNotFoundException("Sender account not found"));
@@ -277,6 +300,10 @@ public class FamilyChatService {
 
             if (!owner) {
                 throw new IllegalArgumentException("You can only send your own uploaded media");
+            }
+            if (media.getMediaType() == com.shadiwaley.server.media.domain.MediaType.ID_PROOF
+                    || media.getMediaType() == com.shadiwaley.server.media.domain.MediaType.INCOME_PROOF) {
+                throw new IllegalArgumentException("Identity or income verification documents cannot be shared in chat");
             }
         }
 
@@ -345,7 +372,8 @@ public class FamilyChatService {
     public ChatMessageResponse editMessage(UUID roomId, UUID messageId, UpdateChatMessageRequest request) {
         UUID userId = AuthUser.getCurrentUserId();
 
-        getAuthorizedRoom(roomId, userId);
+        FamilyChatRoom room = getAuthorizedRoom(roomId, userId);
+        assertRoomNotFrozenByConfirmation(room);
 
         FamilyChatMessage message = chatMessageRepository.findById(messageId)
                 .orElseThrow(() -> new EntityNotFoundException("Message not found"));
@@ -380,7 +408,8 @@ public class FamilyChatService {
     public void deleteMessage(UUID roomId, UUID messageId) {
         UUID userId = AuthUser.getCurrentUserId();
 
-        getAuthorizedRoom(roomId, userId);
+        FamilyChatRoom room = getAuthorizedRoom(roomId, userId);
+        assertRoomNotFrozenByConfirmation(room);
 
         FamilyChatMessage message = chatMessageRepository.findById(messageId)
                 .orElseThrow(() -> new EntityNotFoundException("Message not found"));
@@ -452,6 +481,10 @@ public class FamilyChatService {
             throw new IllegalArgumentException("You are not allowed to access this chat room");
         }
 
+        if (userSafetyService.isBlockedBetween(room.getBoyUser().getId(), room.getGirlUser().getId())) {
+            throw new AccessDeniedException("Chat room access restricted due to a safety block between families");
+        }
+
         return room;
     }
 
@@ -482,6 +515,10 @@ public class FamilyChatService {
         String expectedSpeaker =
                 resolveExpectedSpeaker(room, currentUserId, boyHasCrmSupport, girlHasCrmSupport);
 
+        boolean chatFrozen = profileAvailabilityService != null
+                && profileAvailabilityService.isRoomFrozenByConfirmation(room);
+        String frozenNotice = chatFrozen ? "This conversation is currently on hold." : null;
+
         return ChatRoomResponse.builder()
                 .roomId(room.getId())
                 .rishtaRequestId(room.getRishtaRequest().getId())
@@ -490,11 +527,13 @@ public class FamilyChatService {
                 .otherDisplayId(otherProfile.getDisplayId())
                 .otherName(otherProfile.getCandidateFirstName())
                 .status(room.getStatus())
+                .chatFrozen(chatFrozen)
+                .frozenNotice(frozenNotice)
                 .chatMode(room.getChatMode() != null ? room.getChatMode().name() : null)
                 .boyHasCrmSupport(boyHasCrmSupport)
                 .girlHasCrmSupport(girlHasCrmSupport)
                 .expectedSpeaker(expectedSpeaker)
-                .lastMessage(lastMessage != null ? lastMessage.getContent() : null)
+                .lastMessage(chatFrozen ? frozenNotice : (lastMessage != null ? lastMessage.getContent() : null))
                 .lastMessageAt(lastMessage != null ? lastMessage.getSentAt() : null)
                 .unreadCount(unreadCount)
                 .createdAt(room.getCreatedAt())
@@ -749,6 +788,7 @@ public class FamilyChatService {
     }
 
     public void sendTyping(UUID roomId, UUID senderUserId) {
+        chatRoomRepository.findById(roomId).ifPresent(this::assertRoomNotFrozenByConfirmation);
 
         publishRoomEvent(
                 roomId,

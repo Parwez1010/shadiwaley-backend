@@ -16,12 +16,14 @@ public class EmployeeMapper {
     public EmployeeResponse toResponse(EmployeeAccount employee) {
         return EmployeeResponse.builder()
                 .id(employee.getId())
+                .businessId(employee.getBusinessId())
                 .fullName(employee.getFullName())
                 .email(employee.getEmail())
                 .phone(employee.getPhone())
                 .role(employee.getRole())
                 .status(employee.getStatus())
                 .assignedDistrict(employee.getAssignedDistrict())
+                .assignedLanguages(employee.getAssignedLanguages())
                 .baseSalary(employee.getBaseSalary())
                 .incentivePerDispatch(employee.getIncentivePerDispatch())
                 .incentivePerEngagement(employee.getIncentivePerEngagement())
@@ -41,6 +43,18 @@ public class EmployeeMapper {
                 .dispatchesThisMonth(0)
                 .engagementsThisMonth(0)
                 .incentiveEarnedThisMonth(employee.getBaseSalary())
+                .build();
+    }
+
+    /** Minimal directory projection for read-only OPS_MANAGER lookups (no email, phone, salary, or auth metadata). */
+    public EmployeeResponse toDirectoryResponse(EmployeeAccount employee) {
+        return EmployeeResponse.builder()
+                .id(employee.getId())
+                .fullName(employee.getFullName())
+                .role(employee.getRole())
+                .status(employee.getStatus())
+                .assignedDistrict(employee.getAssignedDistrict())
+                .assignedLanguages(employee.getAssignedLanguages())
                 .build();
     }
 }

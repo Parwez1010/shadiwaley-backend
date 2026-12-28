@@ -1,0 +1,13 @@
+package com.shadiwaley.server.milestone.domain;
+
+public enum NikahState {
+    NONE,
+    NIKAH_DISCUSSION_STARTED,
+    NIKAH_PROPOSED,
+    NIKAH_CONFIRMATION_PENDING,
+    NIKAH_DATE_FIXED,
+    NIKAH_POSTPONED,
+    NIKAH_CANCELLED,
+    NIKAH_VERIFICATION_PENDING,
+    NIKAH_COMPLETED_VERIFIED
+}

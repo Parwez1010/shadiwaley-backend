@@ -22,6 +22,16 @@ public class R2StorageConfig {
 
     @Bean
     public S3Client r2S3Client() {
+        if (properties.getEndpoint() == null || properties.getEndpoint().isBlank()) {
+            throw new IllegalStateException("Cloudflare R2 is configured as the active storage provider (app.storage.provider=r2), but app.storage.r2.endpoint is not configured. Please supply R2_ENDPOINT.");
+        }
+        if (properties.getAccessKey() == null || properties.getAccessKey().isBlank()) {
+            throw new IllegalStateException("Cloudflare R2 is configured as the active storage provider (app.storage.provider=r2), but app.storage.r2.access-key is not configured. Please supply R2_ACCESS_KEY.");
+        }
+        if (properties.getSecretKey() == null || properties.getSecretKey().isBlank()) {
+            throw new IllegalStateException("Cloudflare R2 is configured as the active storage provider (app.storage.provider=r2), but app.storage.r2.secret-key is not configured. Please supply R2_SECRET_KEY.");
+        }
+
         return S3Client.builder()
                 .endpointOverride(URI.create(properties.getEndpoint()))
                 .credentialsProvider(
@@ -32,7 +42,7 @@ public class R2StorageConfig {
                                 )
                         )
                 )
-                .region(Region.of(properties.getRegion()))
+                .region(Region.of(properties.getRegion() != null && !properties.getRegion().isBlank() ? properties.getRegion() : "auto"))
                 .forcePathStyle(true)
                 .build();
     }

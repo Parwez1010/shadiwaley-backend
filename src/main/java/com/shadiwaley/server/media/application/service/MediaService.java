@@ -1,6 +1,8 @@
 package com.shadiwaley.server.media.application.service;
 
 import com.shadiwaley.server.chat.dto.response.AdminChatMediaUploadResponse;
+import com.shadiwaley.server.common.exception.LifecycleConflictException;
+import com.shadiwaley.server.consent.application.service.FamilyConsentService;
 import com.shadiwaley.server.engagement.application.service.MilestoneService;
 import com.shadiwaley.server.media.application.storage.FileStorageService;
 import com.shadiwaley.server.media.application.storage.StoredFile;
@@ -8,19 +10,31 @@ import com.shadiwaley.server.media.domain.MediaReviewStatus;
 import com.shadiwaley.server.media.domain.MediaType;
 import com.shadiwaley.server.media.domain.MediaVisibility;
 import com.shadiwaley.server.media.domain.WhatsappConsent;
+import com.shadiwaley.server.media.dto.AuthorizedPhotoResponse;
 import com.shadiwaley.server.media.dto.response.*;
 import com.shadiwaley.server.media.infrastructure.entity.MediaFile;
 import com.shadiwaley.server.media.infrastructure.repository.MediaFileRepository;
+import com.shadiwaley.server.milestone.domain.RelationshipOutcome;
+import com.shadiwaley.server.milestone.infrastructure.entity.RelationshipMilestoneState;
+import com.shadiwaley.server.milestone.infrastructure.repository.RelationshipMilestoneStateRepository;
 import com.shadiwaley.server.parent.infrastructure.entity.ParentProfile;
 import com.shadiwaley.server.parent.infrastructure.repository.ParentProfileRepository;
 import com.shadiwaley.server.profile.application.service.ProfileCompletionService;
+import com.shadiwaley.server.profile.domain.ProfileStatus;
 import com.shadiwaley.server.profile.infrastructure.entity.UserProfile;
 import com.shadiwaley.server.profile.infrastructure.repository.UserProfileRepository;
+import com.shadiwaley.server.proposal.domain.ProposalStatus;
+import com.shadiwaley.server.proposal.infrastructure.entity.Proposal;
+import com.shadiwaley.server.proposal.infrastructure.repository.ProposalRepository;
 import com.shadiwaley.server.rishta.domain.RishtaRequestStatus;
+import com.shadiwaley.server.safety.application.service.UserSafetyService;
 import com.shadiwaley.server.security.AuthUser;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import com.shadiwaley.server.user.infrastructure.repository.UserAccountRepository;
 import jakarta.persistence.EntityNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -51,6 +65,16 @@ public class MediaService {
     private final MilestoneService milestoneService;
 
     private final com.shadiwaley.server.rishta.infrastructure.repository.RishtaRequestRepository rishtaRequestRepository;
+    private final ProposalRepository proposalRepository;
+    private final UserSafetyService userSafetyService;
+    private final FamilyConsentService familyConsentService;
+
+    private RelationshipMilestoneStateRepository milestoneStateRepository;
+
+    @Autowired(required = false)
+    public void setMilestoneStateRepository(@Lazy RelationshipMilestoneStateRepository milestoneStateRepository) {
+        this.milestoneStateRepository = milestoneStateRepository;
+    }
 
     @Transactional
     public MediaUploadResponse upload(
@@ -328,15 +352,13 @@ public class MediaService {
             return MediaVisibility.INTERNAL_ONLY;
         }
 
-        if (mediaType == MediaType.PROFILE_PHOTO) {
-            return MediaVisibility.CHAT_SHAREABLE;
-        }
-
-        if (mediaType == MediaType.GALLERY_PHOTO) {
+        if (mediaType == MediaType.PROFILE_PHOTO || mediaType == MediaType.GALLERY_PHOTO) {
+            if (consent == WhatsappConsent.NEVER) {
+                return MediaVisibility.PRIVATE;
+            }
             if (consent == WhatsappConsent.ALWAYS) {
                 return MediaVisibility.AUTOPILOT_SHAREABLE;
             }
-
             return MediaVisibility.CHAT_SHAREABLE;
         }
 
@@ -397,6 +419,7 @@ public class MediaService {
                 .build();
     }
 
+    @Transactional(readOnly = true)
     public MediaViewResponse viewMedia(UUID mediaId) {
         UUID currentUserId = AuthUser.getCurrentUserId();
 
@@ -404,10 +427,15 @@ public class MediaService {
                 .orElseThrow(() -> new EntityNotFoundException("Media file not found"));
 
         boolean owner = media.getUserAccount().getId().equals(currentUserId);
-        boolean connectedFamily = isConnectedFamily(currentUserId, media.getUserAccount().getId());
-
-        if (!owner && !connectedFamily) {
-            throw new IllegalArgumentException("You are not allowed to view this media");
+        if (!owner) {
+            UUID viewerProfileId = userProfileRepository.findByUserAccountId(currentUserId)
+                    .map(UserProfile::getId)
+                    .orElse(null);
+            if (!isMediaAuthorizedForViewer(currentUserId, viewerProfileId, media)) {
+                throw new AccessDeniedException(
+                        "You are not authorized to view this media under Parda & consent rules"
+                );
+            }
         }
 
         byte[] content = fileStorageService.load(media.getStorageKey());
@@ -419,19 +447,74 @@ public class MediaService {
                 .build();
     }
 
-    private boolean isConnectedFamily(UUID currentUserId, UUID mediaOwnerUserId) {
-        return rishtaRequestRepository
-                .existsBySenderUserIdAndReceiverUserIdAndStatus(
-                        currentUserId,
-                        mediaOwnerUserId,
-                        RishtaRequestStatus.ACCEPTED
-                )
+    @Transactional(readOnly = true)
+    public List<AuthorizedPhotoResponse> getAuthorizedCandidatePhotos(UUID viewerUserId, UUID candidateProfileId) {
+        UserProfile viewerProfile = userProfileRepository.findByUserAccountId(viewerUserId).orElse(null);
+        if (viewerProfile == null) {
+            return List.of();
+        }
+        UserProfile candidateProfile = userProfileRepository.findById(candidateProfileId).orElse(null);
+        if (candidateProfile == null || candidateProfile.getUserAccount() == null) {
+            return List.of();
+        }
+        if (userSafetyService.isBlockedBetween(viewerUserId, candidateProfile.getUserAccount().getId())) {
+            return List.of();
+        }
+        return mediaFileRepository.findByUserProfileIdAndDeletedFalseOrderByCreatedAtDesc(candidateProfileId)
+                .stream()
+                .filter(m -> m.getMediaType() == MediaType.PROFILE_PHOTO || m.getMediaType() == MediaType.GALLERY_PHOTO)
+                .filter(m -> isMediaAuthorizedForViewer(viewerUserId, viewerProfile.getId(), m))
+                .map(m -> AuthorizedPhotoResponse.builder()
+                        .mediaId(m.getId())
+                        .mediaType(m.getMediaType())
+                        .primary(m.isPrimary())
+                        .whatsappConsent(m.getWhatsappConsent())
+                        .viewUrl("/api/v1/media/" + m.getId() + "/view")
+                        .build())
+                .toList();
+    }
+
+    public boolean isMediaAuthorizedForViewer(UUID viewerUserId, UUID viewerProfileId, MediaFile media) {
+        if (media == null || media.isDeleted() || media.getUserAccount() == null || media.getUserProfile() == null) {
+            return false;
+        }
+        // Option 1 (strict website policy): another family's photos are never exposed on the website.
+        // Owners may access only their own photos; WhatsApp dispatch handles external sharing.
+        return media.getUserAccount().getId().equals(viewerUserId);
+    }
+
+    private boolean isConnectedAcceptedPair(
+            UUID viewerUserId,
+            UUID viewerProfileId,
+            UUID ownerUserId,
+            UUID candidateProfileId
+    ) {
+        List<Proposal> acceptedProposals = proposalRepository.findActiveByProfilePair(
+                viewerProfileId,
+                candidateProfileId,
+                List.of(ProposalStatus.ACCEPTED)
+        );
+        boolean hasUnbrokenAcceptedProposal = acceptedProposals.stream()
+                .anyMatch(proposal -> !isBrokenOrWithdrawnProposal(proposal.getId()));
+        if (hasUnbrokenAcceptedProposal) {
+            return true;
+        }
+        boolean rishtaAccepted = rishtaRequestRepository
+                .existsBySenderUserIdAndReceiverUserIdAndStatus(viewerUserId, ownerUserId, RishtaRequestStatus.ACCEPTED)
                 || rishtaRequestRepository
-                .existsBySenderUserIdAndReceiverUserIdAndStatus(
-                        mediaOwnerUserId,
-                        currentUserId,
-                        RishtaRequestStatus.ACCEPTED
-                );
+                .existsBySenderUserIdAndReceiverUserIdAndStatus(ownerUserId, viewerUserId, RishtaRequestStatus.ACCEPTED);
+        return rishtaAccepted;
+    }
+
+    private boolean isBrokenOrWithdrawnProposal(UUID proposalId) {
+        if (milestoneStateRepository == null || proposalId == null) {
+            return false;
+        }
+        return milestoneStateRepository.findByProposalId(proposalId)
+                .map(RelationshipMilestoneState::getRelationshipOutcome)
+                .map(outcome -> outcome == RelationshipOutcome.BROKEN_CANCELLED
+                        || outcome == RelationshipOutcome.WITHDRAWN_OR_CLOSED)
+                .orElse(false);
     }
 
     @Transactional(readOnly = true)

@@ -1,5 +1,6 @@
 package com.shadiwaley.server.match.dto.response;
 
+import com.shadiwaley.server.crm.recommendation.dto.RecommendationActionOption;
 import lombok.Builder;
 import lombok.Getter;
 
@@ -16,6 +17,7 @@ public class MatchSuggestionResponse {
     private UUID userId;
 
     private String displayId;
+    private String businessId;
     private String candidateName;
 
     private String parentName;
@@ -72,4 +74,26 @@ public class MatchSuggestionResponse {
     private List<MatchRiskFlagResponse> riskFlags;
 
     private Map<String, CompatibilityItemResponse> compatibilityBreakdown;
+
+    // Phase 4: CRM Recommendation & History Metadata
+    private UUID recommendationId;
+    private boolean previouslyShared;
+    private int shareCount;
+    private Instant lastSharedAt;
+    private String lastFeedbackStatus;
+    private boolean hasPendingFeedback;
+    private boolean canReshare;
+    private String reshareBlockReason;
+    private boolean formalWorkflowLinked;
+    private List<RecommendationActionOption> availableActions;
+
+    // Phase 2: Canonical Mutual Interest & Consent summary
+    private UUID mutualPairId;
+    private String mutualPairBusinessId;
+    private String mutualState;
+    private String mutualStateLabel;
+    private boolean customerFamilyAuthorized;
+    private boolean candidateFamilyAuthorized;
+    private boolean mutualInterestEligibleForFormal;
+    private String consentBlockReason;
 }

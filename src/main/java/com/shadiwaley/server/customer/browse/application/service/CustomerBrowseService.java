@@ -1,7 +1,10 @@
 package com.shadiwaley.server.customer.browse.application.service;
 
 import com.shadiwaley.server.customer.browse.dto.response.CustomerBrowseFiltersResponse;
+import com.shadiwaley.server.media.application.service.MediaService;
+import com.shadiwaley.server.media.dto.AuthorizedPhotoResponse;
 import com.shadiwaley.server.profile.application.service.ProfileBrowseService;
+import com.shadiwaley.server.security.AuthUser;
 import com.shadiwaley.server.profile.domain.MaritalStatus;
 import com.shadiwaley.server.profile.dto.request.BrowseProfileFilterRequest;
 import com.shadiwaley.server.profile.dto.response.BrowseProfilesResponse;
@@ -19,6 +22,7 @@ import java.util.UUID;
 public class CustomerBrowseService {
 
     private final ProfileBrowseService profileBrowseService;
+    private final MediaService mediaService;
 
     @Transactional(readOnly = true)
     public BrowseProfilesResponse browseProfiles(
@@ -68,6 +72,11 @@ public class CustomerBrowseService {
     @Transactional(readOnly = true)
     public ProfileDetailResponse getProfileDetail(UUID profileId) {
         return profileBrowseService.getProfileDetail(profileId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AuthorizedPhotoResponse> getAuthorizedPhotos(UUID profileId) {
+        return mediaService.getAuthorizedCandidatePhotos(AuthUser.getCurrentUserId(), profileId);
     }
 
     @Transactional(readOnly = true)

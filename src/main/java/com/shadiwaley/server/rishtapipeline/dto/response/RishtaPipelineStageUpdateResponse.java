@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Getter;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @Getter
@@ -20,4 +21,8 @@ public class RishtaPipelineStageUpdateResponse {
 
     private Instant lastStatusAt;
     private Instant nextFollowUpAt;
+
+    private boolean idempotentReplay;
+    private List<ProposalStatus> allowedNextStatuses;
+    private boolean terminal;
 }

@@ -10,6 +10,8 @@ import java.util.UUID;
 public class ProposalMiniProfileResponse {
 
     private UUID profileId;
+    private String displayId;
+    private String businessId;
     private String candidateName;
     private String side;
     private Integer age;

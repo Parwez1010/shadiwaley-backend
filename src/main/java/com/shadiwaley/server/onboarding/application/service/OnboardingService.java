@@ -18,7 +18,7 @@ import com.shadiwaley.server.security.AuthUser;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import com.shadiwaley.server.user.infrastructure.repository.UserAccountRepository;
 import jakarta.persistence.EntityNotFoundException;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -105,6 +105,7 @@ public class OnboardingService {
 
         milestoneService.evaluateMilestones(userId);
     }
+    @Transactional(readOnly = true)
     public OnboardingProfileResponse getCompletion() {
         UUID userId = AuthUser.getCurrentUserId();
 

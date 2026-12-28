@@ -19,6 +19,7 @@ import com.shadiwaley.server.parent.infrastructure.repository.ParentProfileRepos
 import com.shadiwaley.server.profile.infrastructure.repository.UserProfileRepository;
 import com.shadiwaley.server.security.AuthUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class CrmDashboardService {
+
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
 
     private final CrmCaseRepository crmCaseRepository;
     private final CrmCaseTimelineRepository crmCaseTimelineRepository;
@@ -52,18 +55,18 @@ public class CrmDashboardService {
 
         Instant now = Instant.now();
 
-        Instant startOfDay = LocalDate.now()
-                .atStartOfDay(ZoneId.systemDefault())
+        Instant startOfDay = LocalDate.now(BUSINESS_ZONE)
+                .atStartOfDay(BUSINESS_ZONE)
                 .toInstant();
 
-        Instant endOfDay = LocalDate.now()
+        Instant endOfDay = LocalDate.now(BUSINESS_ZONE)
                 .plusDays(1)
-                .atStartOfDay(ZoneId.systemDefault())
+                .atStartOfDay(BUSINESS_ZONE)
                 .toInstant();
 
-        Instant monthStart = LocalDate.now()
+        Instant monthStart = LocalDate.now(BUSINESS_ZONE)
                 .withDayOfMonth(1)
-                .atStartOfDay(ZoneId.systemDefault())
+                .atStartOfDay(BUSINESS_ZONE)
                 .toInstant();
 
         UUID employeeId = isCrmAgent ? currentEmployee.getId() : null;
@@ -251,13 +254,13 @@ public class CrmDashboardService {
 
         Instant now = Instant.now();
 
-        Instant startOfDay = LocalDate.now()
-                .atStartOfDay(ZoneId.systemDefault())
+        Instant startOfDay = LocalDate.now(BUSINESS_ZONE)
+                .atStartOfDay(BUSINESS_ZONE)
                 .toInstant();
 
-        Instant endOfDay = LocalDate.now()
+        Instant endOfDay = LocalDate.now(BUSINESS_ZONE)
                 .plusDays(1)
-                .atStartOfDay(ZoneId.systemDefault())
+                .atStartOfDay(BUSINESS_ZONE)
                 .toInstant();
 
         return employeeAccountRepository
@@ -310,42 +313,25 @@ public class CrmDashboardService {
             Instant endOfDay,
             UUID employeeId
     ) {
-        if (employeeId != null) {
-            return crmFollowUpRepository
-                    .findTop10ByAssignedEmployeeIdAndStatusAndScheduledAtBetweenOrderByScheduledAtAsc(
-                            employeeId,
-                            CrmFollowUpStatus.SCHEDULED,
-                            startOfDay,
-                            endOfDay
-                    );
-        }
-
-        return crmFollowUpRepository
-                .findTop10ByStatusAndScheduledAtBetweenOrderByScheduledAtAsc(
-                        CrmFollowUpStatus.SCHEDULED,
-                        startOfDay,
-                        endOfDay
-                );
+        return crmFollowUpRepository.findActiveFollowUpsDueBetween(
+                employeeId,
+                CrmFollowUpStatus.SCHEDULED,
+                startOfDay,
+                endOfDay,
+                PageRequest.of(0, 10)
+        );
     }
 
     private List<CrmFollowUp> getOverdueFollowUps(
             Instant now,
             UUID employeeId
     ) {
-        if (employeeId != null) {
-            return crmFollowUpRepository
-                    .findTop10ByAssignedEmployeeIdAndStatusAndScheduledAtBeforeOrderByScheduledAtAsc(
-                            employeeId,
-                            CrmFollowUpStatus.SCHEDULED,
-                            now
-                    );
-        }
-
-        return crmFollowUpRepository
-                .findTop10ByStatusAndScheduledAtBeforeOrderByScheduledAtAsc(
-                        CrmFollowUpStatus.SCHEDULED,
-                        now
-                );
+        return crmFollowUpRepository.findActiveFollowUpsBefore(
+                employeeId,
+                CrmFollowUpStatus.SCHEDULED,
+                now,
+                PageRequest.of(0, 10)
+        );
     }
 
     private List<CrmCaseTimeline> getRecentActivity(UUID employeeId) {

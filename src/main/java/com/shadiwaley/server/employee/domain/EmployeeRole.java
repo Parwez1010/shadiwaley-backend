@@ -5,5 +5,6 @@ public enum EmployeeRole {
     ADMIN,
     CRM_AGENT,
     VERIFIER,
-    SUPPORT_AGENT
+    SUPPORT_AGENT,
+    OPS_MANAGER
 }

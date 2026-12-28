@@ -15,9 +15,21 @@ public interface FamilyChatRoomRepository extends JpaRepository<FamilyChatRoom, 
 
     Optional<FamilyChatRoom> findByRishtaRequestId(UUID rishtaRequestId);
 
+    Optional<FamilyChatRoom> findByProposalId(UUID proposalId);
+
+    List<FamilyChatRoom> findByProposalIdIn(Collection<UUID> proposalIds);
+
+    List<FamilyChatRoom> findByRishtaRequestIdIn(Collection<UUID> rishtaRequestIds);
+
     List<FamilyChatRoom> findByBoyUserIdOrGirlUserIdOrderByUpdatedAtDesc(UUID boyUserId, UUID girlUserId);
 
     long countByStatus(ChatRoomStatus status);
+
+    @Query("""
+            SELECT COUNT(r.id) FROM FamilyChatRoom r
+            WHERE r.status = :status AND (r.boyUser.id = :userId OR r.girlUser.id = :userId)
+            """)
+    long countByParticipantAndStatus(UUID userId, ChatRoomStatus status);
 
     long countByAssignedEmployeeIdAndStatus(UUID assignedEmployeeId, ChatRoomStatus status);
 

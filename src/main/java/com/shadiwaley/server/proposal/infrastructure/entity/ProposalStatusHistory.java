@@ -1,7 +1,9 @@
 package com.shadiwaley.server.proposal.infrastructure.entity;
 
 import com.shadiwaley.server.employee.infrastructure.entity.EmployeeAccount;
+import com.shadiwaley.server.proposal.domain.LifecycleActorType;
 import com.shadiwaley.server.proposal.domain.ProposalStatus;
+import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;
@@ -35,6 +37,14 @@ public class ProposalStatusHistory {
 
     @Column(name = "actor_name", length = 150)
     private String actorName;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "actor_type", length = 30)
+    private LifecycleActorType actorType;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "actor_user_id")
+    private UserAccount actorUser;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

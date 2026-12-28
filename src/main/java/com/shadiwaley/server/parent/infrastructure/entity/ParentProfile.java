@@ -1,6 +1,8 @@
 package com.shadiwaley.server.parent.infrastructure.entity;
 
+import com.shadiwaley.server.employee.infrastructure.entity.EmployeeAccount;
 import com.shadiwaley.server.parent.domain.ParentRelation;
+import com.shadiwaley.server.proposal.domain.LifecycleActorType;
 import com.shadiwaley.server.user.infrastructure.entity.UserAccount;
 import jakarta.persistence.*;
 import lombok.Getter;
@@ -58,6 +60,27 @@ public class ParentProfile {
 
     @Column(name = "consent_type", length = 30)
     private String consentType;
+
+    @Column(name = "consent_status", length = 30)
+    private String consentStatus;
+
+    @Column(name = "consent_evidence_type", length = 40)
+    private String consentEvidenceType;
+
+    @Column(name = "consent_evidence_reference", length = 255)
+    private String consentEvidenceReference;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "consent_recorded_by_actor_type", length = 30)
+    private LifecycleActorType consentRecordedByActorType;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "consent_recorded_by_user_id")
+    private UserAccount consentRecordedByUser;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "consent_recorded_by_employee_id")
+    private EmployeeAccount consentRecordedByEmployee;
 
     @Column(length = 100)
     private String caste;

@@ -13,7 +13,10 @@ import java.util.UUID;
 @Builder
 public class PaymentHistoryItemResponse {
     private UUID paymentId;
+    private String businessId;
+    private String paymentBusinessId;
     private UUID subscriptionId;
+    private String subscriptionBusinessId;
     private String planCode;
     private String planName;
     private BigDecimal amount;
