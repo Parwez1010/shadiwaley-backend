@@ -36,7 +36,7 @@ public class EmployeeController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('SUPER_ADMIN', 'ADMIN', 'OPS_MANAGER')")
     public ApiResponse<List<EmployeeResponse>> getEmployees() {
         return ResponseFactory.success(
                 "Employees fetched successfully",

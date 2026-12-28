@@ -3,6 +3,7 @@ package com.shadiwaley.server.customer.proposal.api.controller;
 import com.shadiwaley.server.common.response.ApiResponse;
 import com.shadiwaley.server.common.response.ResponseFactory;
 import com.shadiwaley.server.customer.proposal.application.service.CustomerProposalService;
+import com.shadiwaley.server.customer.proposal.dto.request.CustomerProposalActionRequest;
 import com.shadiwaley.server.customer.proposal.dto.request.SendCustomerProposalRequest;
 import com.shadiwaley.server.customer.proposal.dto.response.*;
 import com.shadiwaley.server.rishta.domain.RishtaRequestStatus;
@@ -63,6 +64,17 @@ public class CustomerProposalController {
         );
     }
 
+    @GetMapping("/accepted")
+    public ApiResponse<CustomerProposalPageResponse> getAccepted(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size
+    ) {
+        return ResponseFactory.success(
+                "Accepted proposals fetched successfully",
+                customerProposalService.getAccepted(page, size)
+        );
+    }
+
 
     @GetMapping("/{requestId}")
     public ApiResponse<CustomerProposalDetailResponse> getDetail(
@@ -76,31 +88,34 @@ public class CustomerProposalController {
 
     @PostMapping("/{requestId}/accept")
     public ApiResponse<CustomerProposalDetailResponse> accept(
-            @PathVariable UUID requestId
+            @PathVariable UUID requestId,
+            @RequestBody(required = false) CustomerProposalActionRequest request
     ) {
         return ResponseFactory.success(
                 "Proposal accepted successfully",
-                customerProposalService.accept(requestId)
+                customerProposalService.accept(requestId, request)
         );
     }
 
     @PostMapping("/{requestId}/reject")
     public ApiResponse<CustomerProposalDetailResponse> reject(
-            @PathVariable UUID requestId
+            @PathVariable UUID requestId,
+            @RequestBody(required = false) CustomerProposalActionRequest request
     ) {
         return ResponseFactory.success(
                 "Proposal rejected successfully",
-                customerProposalService.reject(requestId)
+                customerProposalService.reject(requestId, request != null ? request.getReason() : null)
         );
     }
 
     @PostMapping("/{requestId}/cancel")
     public ApiResponse<CustomerProposalDetailResponse> cancel(
-            @PathVariable UUID requestId
+            @PathVariable UUID requestId,
+            @RequestBody(required = false) CustomerProposalActionRequest request
     ) {
         return ResponseFactory.success(
                 "Proposal cancelled successfully",
-                customerProposalService.cancel(requestId)
+                customerProposalService.cancel(requestId, request != null ? request.getReason() : null)
         );
     }
 

@@ -52,6 +52,27 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health").permitAll()
 
 
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/admin/crm/operations/queue",
+                                "/api/v1/admin/crm/operations/analytics",
+                                "/api/v1/admin/rishta-pipeline",
+                                "/api/v1/admin/rishta-pipeline/summary",
+                                "/api/v1/admin/rishta-pipeline/kanban",
+                                "/api/v1/admin/rishta-pipeline/*",
+                                "/api/v1/admin/rishta-pipeline/*/milestones",
+                                "/api/v1/admin/rishta-pipeline/*/cancellation-review",
+                                "/api/v1/admin/fast-matches/families",
+                                "/api/v1/admin/fast-matches/suggestions/*",
+                                "/api/v1/admin/fast-matches/shortlist")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "CRM_AGENT", "OPS_MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/admin/employees")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "OPS_MANAGER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/admin/auth/me")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "CRM_AGENT", "OPS_MANAGER", "VERIFIER", "SUPPORT_AGENT")
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/admin/auth/change-password")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "CRM_AGENT", "OPS_MANAGER", "VERIFIER", "SUPPORT_AGENT")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/admin/rishta-pipeline/*/cancellation-review")
+                        .hasAnyRole("SUPER_ADMIN", "ADMIN", "CRM_AGENT", "OPS_MANAGER")
                         .requestMatchers("/api/v1/admin/**")
                         .hasAnyRole("SUPER_ADMIN", "ADMIN", "CRM_AGENT", "VERIFIER", "SUPPORT_AGENT")
 

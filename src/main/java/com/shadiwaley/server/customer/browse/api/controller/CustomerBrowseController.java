@@ -4,12 +4,14 @@ import com.shadiwaley.server.common.response.ApiResponse;
 import com.shadiwaley.server.common.response.ResponseFactory;
 import com.shadiwaley.server.customer.browse.application.service.CustomerBrowseService;
 import com.shadiwaley.server.customer.browse.dto.response.CustomerBrowseFiltersResponse;
+import com.shadiwaley.server.media.dto.AuthorizedPhotoResponse;
 import com.shadiwaley.server.profile.domain.MaritalStatus;
 import com.shadiwaley.server.profile.dto.response.BrowseProfilesResponse;
 import com.shadiwaley.server.profile.dto.response.ProfileDetailResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -72,6 +74,16 @@ public class CustomerBrowseController {
         return ResponseFactory.success(
                 "Profile fetched successfully",
                 customerBrowseService.getProfileDetail(profileId)
+        );
+    }
+
+    @GetMapping("/profiles/{profileId}/photos")
+    public ApiResponse<List<AuthorizedPhotoResponse>> getAuthorizedPhotos(
+            @PathVariable UUID profileId
+    ) {
+        return ResponseFactory.success(
+                "Authorized photos fetched successfully",
+                customerBrowseService.getAuthorizedPhotos(profileId)
         );
     }
 
